@@ -9,10 +9,10 @@ type hierarchy and its HTTP handlers, logging setup, and the rate limiter. No bu
   (`Authorization: Bearer` header, else the `access_token` cookie); `get_current_user` verifies it and
   loads the `User` from the DB; `require_admin` (role `ADMIN`) and `require_user` (rejects `GUEST`)
   gate on that user's role. `get_refresh_token` reads the `refresh_token` cookie. Flow below.
-- `exceptions.py` — `BuzzerError(code, message, status_code=400)` plus `NotFoundError` (404),
-  `ForbiddenError` (403), `UnauthorizedError` (401), `ConflictError` (409).
-  `register_exception_handlers(app)` installs handlers for `BuzzerError`, `RequestValidationError`
-  (422) and a catch-all `Exception` (500).
+- `exceptions.py` — the error hierarchy (`BuzzerError` plus `NotFoundError` 404, `ForbiddenError` 403,
+  `UnauthorizedError` 401, `ConflictError` 409) and `register_exception_handlers(app)`, which installs
+  handlers for `BuzzerError`, `RequestValidationError` (422) and a catch-all `Exception` (500).
+  Each class and handler is described below.
 - `logging.py` — `configure_logging()`: structlog over stdlib logging. Dev = console renderer at
   DEBUG; otherwise JSON at INFO, with `uvicorn.access` quieted unless stress-test mode is on.
 - `rate_limit.py` — the shared slowapi `limiter` and its key function (client IP, with the dev and
@@ -62,6 +62,35 @@ All of these are `BuzzerError`s, so the client sees `{"error": "UNAUTHORIZED" | 
   requires `token_type == "refresh"`.
 - `websocket/middleware.authenticate_socket` repeats steps 2-4 on the socket.io `auth` dict instead
   of reusing `get_current_user`.
+
+### Error classes
+
+Raise these from anywhere in a request (router, service or dependency) with no `try/except`; the
+handlers turn them into JSON. The message reaches the client as-is, so write it for a user.
+
+- `BuzzerError(code, message, status_code=400)` — the base class, and the type the handler catches.
+  Nothing raises it directly and there are no other subclasses, so the 400 default is never used.
+- `NotFoundError` (404, `NOT_FOUND`) — what was asked for does not exist; by far the most used. A
+  `db.get()` returning `None` in `admin` and `game` routes ("Course 3 not found"), and an unknown or
+  expired room code (`auth`, `game`, `game_service.get_session_by_code`).
+- `ForbiddenError` (403, `FORBIDDEN`) — signed in but not allowed. `require_admin` / `require_user`;
+  the "Only the session host can ..." checks in `game.py`; in `game_service`, no HOST access to a
+  course, no access to a game, and not being on the course roster (`authorise_player`).
+- `UnauthorizedError` (401, `UNAUTHORIZED`) — not authenticated: a missing, invalid or wrong-type
+  token, an unknown user, or bad credentials. `get_current_user` / `get_refresh_token`, and `login`,
+  `exchange-temp` and `refresh` in `auth.py`.
+- `ConflictError` (409, `CONFLICT`) — the request is well-formed but clashes with current state: game
+  already ended, cannot start from the current status, no questions to start, room limit reached,
+  username taken, cannot delete an admin, a reorder list that does not match the game's questions, a
+  guest email that belongs to a real account. It is also used loosely for missing body fields in the
+  two `merge-guest` routes, which therefore return 409 rather than 400 or 422.
+
+The handlers: `BuzzerError` logs `app_error` (warning) and returns `{"error": code, "message": ...}`
+with the exception's status. `RequestValidationError` fires on its own when FastAPI / Pydantic rejects
+a request (422, `VALIDATION_ERROR`); nobody raises it by hand. The catch-all logs `unhandled_error`
+with the traceback and returns a generic 500 `INTERNAL_ERROR` that reveals no internals. Over
+WebSocket the gateway catches `Exception` and emits `error {"message": str(exc)}`, so the message
+text carries over but the status code does not.
 
 ## Gotchas
 
