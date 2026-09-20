@@ -1,0 +1,144 @@
+# routers/
+
+FastAPI HTTP endpoints. `main.py` mounts all four routers under `/api`. Handlers are thin:
+validate with a schema, check access, call a service or query the models directly, return. Live
+gameplay (answers, host controls, scoring events) is not here — it is `websocket/gateway.py`.
+
+## Contents
+
+- `health.py` — `GET /api/health`, no auth. Runs `SELECT 1` on MySQL and a Redis ping, counts rooms
+  and players from Redis, returns `healthy` or `degraded`.
+- `auth.py` — `/api/auth`: `POST /login`, `GET /oauth2-callback`, `POST /exchange-temp`,
+  `POST /guest`, `POST /refresh`, `POST /logout`. Rate-limited: `login` 5/15min, `exchange-temp`
+  10/min, `guest` 10/15min. How they fit together is under "Auth flow" below.
+- `game.py` — `/api/game`, host-facing. Every route is `require_user` (signed in, not a guest) unless
+  noted; routes on a single session also require that session's host or an ADMIN.
+  - `GET /my-courses` — courses the caller can host: all courses for an ADMIN, otherwise only those
+    where they have the HOST role. Returns `id`, `name`, `semester`, `role`.
+  - `GET /my-games` — games the caller can run: all games for an ADMIN, otherwise those granted in
+    `user_game_access`. Returns `id`, `title`, `description`, `max_players`.
+  - `GET /my-active-sessions` — the caller's own sessions still in LOBBY or IN_PROGRESS, newest first,
+    with room code, status and game/course names. It filters on `host_user_id`, so an ADMIN sees only
+    rooms they hosted themselves, not everyone's.
+  - `POST /rooms` — creates a room from `{game_id, course_id}` via `game_service.create_room`: checks
+    the caller may host that course and use that game, enforces `MAX_ROOMS`, then creates the MySQL
+    session (LOBBY) and the Redis room. Returns `room_code` and `session_id`.
+  - `GET /rooms/{code}/ping` — public, no auth. Looks the code up in Redis and returns `{"status"}` if
+    the room is joinable: 404 if unknown or expired, 409 if it has already ended.
+  - `GET /rooms/{code}` — session metadata for reconnecting (any signed-in user, guests included):
+    session id, status, game title, course, question count. Reads MySQL, so it also works for
+    finished sessions.
+  - `DELETE /sessions/{id}` — permanently deletes a session and its scores (204): wipes the room's
+    Redis keys, then deletes the MySQL row (scores cascade). Works in any status, live sessions
+    included.
+  - `GET /sessions/{id}/guests` — the GUEST players who have scores in the session (`id`,
+    `display_name`, `email`), for post-game reconciliation. Status is not checked, and a guest that
+    has been merged no longer appears.
+  - `POST /sessions/{id}/merge-guest` — body `{guest_user_id, target_netid}`: moves all of that guest's
+    scores onto the real account with that netid and deletes the guest (204). Why it exists: a guest
+    joins with only a display name, email and room code, so their account has no netid and the Canvas
+    export skips it. The host types the netid here, and that manual step is what credits the student.
+    SSO players carry their netid from the university login and need no merge. Nothing links a guest
+    to a netid automatically, not even a matching email.
+  - `GET /sessions/{id}/export` — downloads the session's scores as a raw CSV (one row per player,
+    `Q1..Qn` and `Total`) via `export_service.build_session_csv`. The Canvas format is admin-only.
+- `admin.py` — `/api/admin`, every route `require_admin`. Courses (no delete), roster (Canvas CSV
+  upload, JSON import, patch), games (+ delete, JSON export/import in `buzzer/game` v1 format),
+  questions (CRUD + reorder), local users with per-course HOST/PLAYER and per-game access grants,
+  guest merge, session list, session CSV export (Canvas or raw) and HTML report.
+- `__init__.py` — empty.
+
+## How it fits in
+
+Sits above `services/`. `admin` calls `auth_service.hash_password`, `roster_service`,
+`export_service` and `report_service`; `game` calls `game_service` and `state_service`; `auth`
+calls `auth_service` and `state_service.get_room_state`; `health` talks to `database` and
+`redis_client` directly. Auth and errors come from `common/`; request and response shapes from
+`schemas/`.
+
+### Auth flow (`auth.py`)
+
+Three ways in, all ending the same way: an access token in the JSON body plus a refresh cookie.
+Token lifetimes (from `auth_service`): access 2 h, refresh 7 d, temp 15 min. The refresh token lives
+in an `httponly` cookie scoped to `/api/auth`; the frontends keep the access token in `localStorage`
+and send it as `Authorization: Bearer` (and as the socket.io `auth` token). Nothing sets an
+`access_token` cookie.
+
+```
+A. Local account (admin, or a username + password host/player)
+   POST /login {username, password}                       401 "Invalid credentials"
+     -> access token (body) + refresh cookie
+
+B. University SSO (anyone with a netid)
+   browser -> Traefik OAuth2 middleware -> identity-provider sign-in
+   GET /oauth2-callback        Traefik adds X-Auth-Request-User / -Email headers
+     get-or-create User by netid (new users get role USER)
+     -> HTML page that redirects to <FRONTEND_URL>/host/login or /player/login
+        with  #oauth2_data={"temp_token": ...}  (URL fragment: browsers do not send it to servers)
+        (no netid header -> redirects with ?from=oauth2&error=... instead)
+   frontend login page reads the fragment
+   POST /exchange-temp         Authorization: Bearer <temp token>; must have token_type "temp"
+     -> access token (body) + refresh cookie
+   Dev only: POST /login {netid} returns the temp token directly, skipping the SSO step
+             (401 outside development; if both netid and username/password are sent, netid wins).
+
+C. Guest (no account)
+   POST /guest {display_name, email, room_code}
+     room must be in Redis with status LOBBY or IN_PROGRESS   404 unknown/expired, 409 ended
+     get-or-create GUEST User by email                        409 if the email is a real account
+     -> access token (body) + refresh cookie
+
+Staying signed in
+   POST /refresh    refresh cookie -> new access token + a new refresh cookie
+                    401 if the cookie is missing, invalid, or not a refresh token
+   POST /logout     clears the refresh cookie (204)
+```
+
+After sign-in every request carries the access token; how it is checked is in `common/CLAUDE.md`.
+Nothing marks a temp or refresh token as used, so both can be replayed until they expire (see the
+refresh-token gotcha below).
+
+## Gotchas
+
+- **Commits are implicit.** `get_db` commits after the handler returns and rolls back on an
+  exception. Create handlers call `db.commit()` explicitly; updates, deletes, access grants and
+  guest merges rely on the dependency. A missing `commit()` is not a bug.
+- **Admin deletes are destructive.** `delete_game` bulk-deletes the game's sessions and their scores
+  first; `delete_user` deletes the user's scores first and refuses ADMIN accounts (409). Neither
+  checks for a live session. `delete_question` does no such cleanup, so deleting a question that
+  already has scores should hit the FK (inferred from the models, not exercised). There is no
+  delete-course endpoint.
+- **Only `prompt` is sanitised** (bleach, tags `b i br u`, no attributes) on create, update and
+  import. `config` and `answer_data` are stored as given, and `update_question` skips the structure
+  validation that create and import run (see `schemas/CLAUDE.md`).
+- **Guest merge exists twice with different rules.** `admin.merge_guest` moves the guest's scores to
+  an existing user with that netid, or promotes the guest in place (sets `netid`, role USER).
+  `game.merge_guest_for_session` (host) only does the first, 404s if the netid has no user, and
+  never checks the guest played in `session_id` — it takes any GUEST user id and moves all of that
+  guest's scores. Both take raw `dict` bodies with no schema; missing fields give 409.
+- **A guest's email can collide with a later SSO sign-in.** `create_guest_user` refuses an email that
+  already belongs to a real account, but `get_or_create_user_by_netid` (used by `oauth2-callback`)
+  does not check the other way round. `User.email` is unique, so a student's first SSO sign-in whose
+  university email equals an existing guest's email should fail on insert, surfacing as a 500 from
+  the callback. Inferred from the code, not exercised.
+- **`/health` `activePlayers` is always 0.** It counts `room:{code}:players`, but players live at
+  `session:{id}:players` (see `services/state_service`). `activeRooms` is correct. It also uses
+  `KEYS room:*`, which blocks Redis while it scans the keyspace.
+- **`oauth2-callback` trusts headers.** Identity comes from `X-Auth-Request-User` /
+  `X-Auth-Request-Email`, which are only trustworthy if the request passed Traefik's OAuth2
+  middleware (per the route comment). Do not expose this route directly.
+- **Refresh tokens are stateless.** `logout` only clears the cookie and `refresh` issues a new pair
+  without revoking the old one. The cookie is `httponly`, `samesite=lax`, `secure` outside dev, and
+  scoped to path `/api/auth`, so the router assumes the `/api` mount.
+- **Error shapes.** `POST /admin/games/import` raises `HTTPException`, giving `{"detail": "..."}`
+  rather than `common/`'s `{"error", "message"}`.
+- **No pagination, N+1 queries.** `admin.list_sessions` issues about four queries per session over
+  every session; `game.my_active_sessions` two per session; `get_room` loads all questions to count
+  them.
+- **Only `username` uniqueness is pre-checked** in `create_user` / `update_user`. `User.email` is
+  also unique, so a duplicate email surfaces as a DB error. `update_user` can set `role` to
+  ADMIN or USER with no last-admin guard.
+- **`export_session` takes query params** (`format` = `canvas` (default) or anything else for raw,
+  `title`, `sis_domain`, `roster_only` default true, `per_question`).
+- Handlers import `ForbiddenError`, `ConflictError`, `SessionScore` and `User as UserModel` inside
+  function bodies even though sibling names are imported at module top. Style only.
