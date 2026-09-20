@@ -15,16 +15,21 @@ type hierarchy and its HTTP handlers, logging setup, and the rate limiter. No bu
   Each class and handler is described below.
 - `logging.py` — `configure_logging()`: structlog over stdlib logging. Dev = console renderer at
   DEBUG; otherwise JSON at INFO, with `uvicorn.access` quieted unless stress-test mode is on.
-- `rate_limit.py` — the shared slowapi `limiter` and its key function (client IP, with the dev and
-  stress-test exceptions below).
+- `rate_limit.py` — creates the shared slowapi `limiter` and its key function (client IP, with the dev
+  and stress-test exceptions below). It only registers the limiter: it sets no limits itself and no
+  default limit. The numbers live on the routes, in `@limiter.limit(...)` decorators.
 - `__init__.py` — empty; import from the modules directly.
 
 ## How it fits in
 
 `main.py` wires all three pieces: `configure_logging()` at import time, `register_exception_handlers(app)`,
 and `limiter` onto `app.state` with `SlowAPIMiddleware`. Routers `admin`, `auth` and `game` import the
-dependencies and exceptions; only `auth` applies the limiter (`5/15minutes`, `10/minute`,
-`10/15minutes`). Of the services, only `game_service` raises the `BuzzerError` subclasses.
+dependencies and exceptions. Of the services, only `game_service` raises the `BuzzerError` subclasses.
+
+The limiter is only registered here; the limits themselves are set on the routes. `limiter` has no
+default limit, so a route is limited only if it carries `@limiter.limit(...)`. Only `routers/auth.py`
+does: `login` `5/15minutes`, `exchange-temp` `10/minute`, `guest` `10/15minutes`. Every other HTTP
+route is unlimited.
 
 `dependencies.py` imports upward into `services.auth_service`, `models.user` and `database`, while
 services import `exceptions.py`. Keep `exceptions.py` free of internal imports or this becomes a cycle.
