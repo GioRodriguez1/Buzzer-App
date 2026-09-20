@@ -67,6 +67,29 @@ Not checked: what an option is (its items can be any value), that at least one o
 `points_value`, that a `true_false` answer's two values are numbers, and `config` for
 fill_in_the_blank (the seed data sets `maxLength`) and true_false.
 
+### Room creation (`RoomCreateRequest`)
+
+The body of `POST /api/game/rooms`: `{game_id, course_id}`, both required integers, unknown fields
+rejected. Pydantic's default coercion turns a numeric string such as `"5"` into `5`; anything that is
+not an integer is a 422. `positive` is a field validator (`@field_validator("game_id", "course_id")`):
+it runs once per listed field, after that field's type check, and receives only that field's value.
+It raises `ValueError("must be a positive integer")` for 0 or a negative number, which becomes the
+usual 422 `VALIDATION_ERROR` naming the field (`loc: ["body", "game_id"]`, message prefixed
+"Value error, ").
+
+It is a sanity filter and nothing more. IDs are autoincrement and start at 1, so a value <= 0 can
+never match a row; without the validator a USER would get a 403 from the course-access check and an
+ADMIN a 404. It does not check that the game or course exist or that the caller may use them: that
+happens later in `game_service.create_room` (`assert_host_can_use_course`, then
+`assert_host_can_use_game`).
+
+Field validator vs model validator: `positive` looks at one field in isolation, so a request with
+both IDs invalid gets two errors (one per field). `QuestionCreate.validate_structure` is a model
+validator that sees the whole object and stops at the first problem. The other validators in this
+package: `UserCreate` / `UserUpdate` `lower_username` (field validators that lowercase rather than
+reject) and `LoginRequest.check_credentials` (model validator: needs username + password, or a
+netid).
+
 ## Gotchas
 
 - **Question structure is validated on create and import only.** `QuestionCreate.validate_structure`
