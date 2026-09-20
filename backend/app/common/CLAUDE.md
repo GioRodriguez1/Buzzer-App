@@ -92,6 +92,12 @@ with the traceback and returns a generic 500 `INTERNAL_ERROR` that reveals no in
 WebSocket the gateway catches `Exception` and emits `error {"message": str(exc)}`, so the message
 text carries over but the status code does not.
 
+Why `register_exception_handlers(app)` exists: FastAPI only turns its own `HTTPException` into a
+response, so without these handlers every `raise NotFoundError(...)` would surface as a plain 500 and
+validation errors would keep FastAPI's default body. It takes `app` as a parameter instead of
+decorating at module level to avoid an import cycle: `app` lives in `main.py`, which imports the
+routers and services that import `exceptions.py`. `main.py` creates the app, then calls it.
+
 ## Gotchas
 
 - **Error shapes are not uniform.** `BuzzerError` and the 500 handler return
