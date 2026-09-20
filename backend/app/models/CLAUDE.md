@@ -21,9 +21,29 @@ files. This is what Alembic autogenerates from; API/wire shapes live in `schemas
   `status` LOBBY / IN_PROGRESS / COMPLETED / ABANDONED, `completed_at`); `SessionScore` (one row
   per answer: float `points_awarded`, `answer_time_ms`, `is_correct`, JSON `answer_data`).
 
-Shape: `User`, `Course`, `Game` are the roots; the two `*Access` tables and `CourseRoster` hang off
-them; `GameSession` joins a `Game` + `Course` (+ host `User`); `SessionScore` joins a
-`GameSession` + `User` + `Question`.
+### Foreign keys
+
+12 FK columns across 6 tables. `users`, `courses` and `games` are the roots and have none. "none"
+under On delete means no `ondelete` is set, so the DB blocks the delete while rows still point at it.
+
+| Column | References | On delete | Notes |
+|---|---|---|---|
+| `course_rosters.course_id` | `courses.id` | CASCADE | |
+| `user_course_access.user_id` | `users.id` | CASCADE | part of the composite PK |
+| `user_course_access.course_id` | `courses.id` | CASCADE | part of the composite PK |
+| `questions.game_id` | `games.id` | CASCADE | |
+| `user_game_access.user_id` | `users.id` | CASCADE | part of the composite PK |
+| `user_game_access.game_id` | `games.id` | CASCADE | part of the composite PK |
+| `game_sessions.game_id` | `games.id` | none | NOT NULL |
+| `game_sessions.course_id` | `courses.id` | none | NOT NULL |
+| `game_sessions.host_user_id` | `users.id` | none | nullable |
+| `session_scores.session_id` | `game_sessions.id` | CASCADE | |
+| `session_scores.user_id` | `users.id` | none | NOT NULL |
+| `session_scores.question_id` | `questions.id` | none | NOT NULL |
+
+So the roster and the two access tables hang off the roots; `GameSession` ties a `Game`, a `Course`
+and (optionally) a host `User` together; `SessionScore` ties a `GameSession`, a `User` and a
+`Question`.
 
 ## How it fits in
 
