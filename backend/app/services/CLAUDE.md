@@ -6,27 +6,92 @@ via `models/`, Redis). Functions take an `AsyncSession` and/or `Redis` as argume
 
 ## Contents
 
-- `auth_service.py` — bcrypt password hashing (passlib, 12 rounds); RS256 JWTs: access (2 h, has a
-  `role` claim), refresh (7 d), temp (15 min); `decode_token` raises `JWTError` and does not check
-  `token_type` (callers do). User helpers: `get_user_by_id`, `get_user_by_username` (lowercases),
-  `get_or_create_user_by_netid`, `create_guest_user`, `authenticate_local`.
-- `bootstrap.py` — `bootstrap_admin()`, run from the `main.py` lifespan: creates the first ADMIN
-  from `ADMIN_USERNAME` / `ADMIN_PASSWORD` if no admin exists, retrying every 5 s until the schema
-  exists.
-- `game_service.py` — room and session lifecycle plus scoring. `create_room` (host access checks,
-  `MAX_ROOMS` limit, room code, MySQL session + Redis room JSON), `get_session_by_code`,
-  `start_game`, `complete_game`, `abandon_game`, `authorise_player` (who may join), `calculate_score`
-  (pure), `record_answer`, `get_leaderboard`, and the game-over builders
-  `get_player_question_summary` / `get_host_question_summary`.
-- `state_service.py` — Redis game state. Key layout is in the file's docstring: `room:{code}` (JSON,
-  90-min rolling TTL) and `session:{id}:players | player:{uid} | question | answered:{qid} |
-  dist:{qid}`. Also `restore_from_mysql` (see gotchas).
-- `roster_service.py` — roster import from a Canvas gradebook CSV (`process_roster_csv`) or from
-  pre-mapped JSON rows (`process_roster_rows`).
-- `export_service.py` — CSV downloads: `build_session_csv` (raw) and `build_canvas_csv` (Canvas
-  gradebook import format).
-- `report_service.py` — `build_session_report`: standalone HTML report, aggregate stats only, no
-  player names.
+- `auth_service.py` — passwords, JWTs and user lookup/creation. Used by `routers/auth`,
+  `common/dependencies`, `websocket/middleware` and `bootstrap`.
+  - `hash_password` / `verify_password` — bcrypt through passlib (12 rounds).
+  - `create_access_token(user_id, role)` (2 h, carries a `role` claim), `create_refresh_token` (7 d),
+    `create_temp_token` (15 min) — RS256 JWTs with `sub`, `token_type`, `iat` and `exp`. The signing
+    key is `JWT_PRIVATE_KEY` (base64 PEM), or an ephemeral in-memory key if it is unset.
+  - `decode_token(token)` — verifies signature and expiry, raises `JWTError` on failure. It does not
+    check `token_type`; callers do.
+  - `get_user_by_id`, `get_user_by_username` (lowercases the name) — plain lookups.
+  - `get_or_create_user_by_netid(db, netid, email)` — finds the user by netid and bumps `last_login`,
+    or creates a new USER. Used by the SSO callback and the dev netid login.
+  - `create_guest_user(db, display_name, email)` — creates a GUEST keyed on the lowercased email; an
+    existing GUEST with that email is reused (display name updated); an email that belongs to a
+    non-guest raises `ValueError`.
+  - `authenticate_local(db, username, password)` — returns the `User` on a correct password (and bumps
+    `last_login`), otherwise `None`.
+- `bootstrap.py` — first-admin creation at startup.
+  - `bootstrap_admin()` — called from the `main.py` lifespan. Does nothing unless `ADMIN_USERNAME` and
+    `ADMIN_PASSWORD` are set; otherwise creates an ADMIN (username lowercased, display name "Admin")
+    if none exists yet, retrying every 5 s while the schema is missing or the DB is unreachable.
+- `game_service.py` — room and session lifecycle, who may host or join, scoring, and the game-over
+  summaries. Called by `routers/game` (`create_room`, `get_session_by_code`) and, for everything
+  else, by `websocket/gateway.py`.
+  - `generate_room_code(redis)` — a 6-char code from an unambiguous alphabet (no 0/O/1/I/L), up to 5
+    tries against Redis before giving up with a 409.
+  - `assert_host_can_use_course` / `assert_host_can_use_game` — ADMIN passes if the course or game
+    exists (404 otherwise); a USER needs HOST access to the course and a `user_game_access` row for
+    the game (403 otherwise).
+  - `create_room(db, redis, host, game_id, course_id, max_rooms)` — runs both access checks, enforces
+    the concurrent-room limit, then creates the `GameSession` (LOBBY) and the Redis room JSON.
+  - `get_session_by_code(db, redis, code)` — returns `(session, redis_state | None)`: the session
+    comes from MySQL (404 if the code is unknown), the state from Redis (`None` once expired).
+  - `start_game` — LOBBY to IN_PROGRESS (409 from any other state, or with no questions), commits at
+    once, updates Redis, returns the ordered questions. `complete_game` — sets COMPLETED and
+    `completed_at`, commits at once. `abandon_game` — sets ABANDONED and `completed_at`, then deletes
+    the session's Redis keys.
+  - `authorise_player(db, user, session)` — decides whether a user may join and returns the display
+    name to show (rules below).
+  - `calculate_score(question, answer_data)` — pure function returning
+    `ScoreResult(points_awarded, is_correct)` for one answer.
+  - `record_answer(...)` — scores an answer, inserts the `SessionScore` row, adds the points to the
+    player's Redis score, marks the player as answered and bumps the answer-distribution counters.
+  - `get_leaderboard(db, session_id)` — `[{user_id, score}]`, highest first, summed from MySQL (only
+    players with at least one score row).
+  - `get_player_question_summary` / `get_host_question_summary` — per-question breakdowns for the two
+    `game_over` payloads: a player's own answer, points and time; and, for the host, the answer
+    reveal, answer distribution, answered/correct counts and average time.
+- `state_service.py` — every Redis read and write for live game state, and the owner of the key
+  formats (though `game_service` and `routers/health` also build `room:` keys themselves). Layout,
+  from the file's docstring: `room:{code}` (JSON, 90-min rolling TTL) and
+  `session:{id}:players | player:{uid} | question | answered:{qid} | dist:{qid}`.
+  - Room: `set_room_state`, `get_room_state`, `refresh_room_ttl` (called on socket activity),
+    `delete_room_state` (removes the room key and all of a session's keys).
+  - Players: `add_player`, `get_player`, `get_all_players` (highest score first), `get_player_count`,
+    `update_player_score` (adds a delta), `set_player_connected`, `remove_player` (unused).
+  - Current question: `set_current_question` (id, start time, limit, number, total) and
+    `get_current_question`.
+  - Answers: `mark_answered`, `has_answered`, `get_answered_count`, `increment_answer_dist`,
+    `get_answer_dist`, `all_players_answered`.
+  - `restore_from_mysql` — unused recovery helper (see "Why two stores" and Gotchas).
+- `roster_service.py` — course roster import, called by `routers/admin`. Both functions return a
+  `RosterUploadResult` (`imported`, `updated`, `deactivated`, `errors`) and follow the same rule:
+  upsert on `(course_id, netid)`, then deactivate everyone else (max 1000 rows).
+  - `process_roster_csv(db, course_id, bytes)` — reads a Canvas gradebook export: needs the `Student`
+    ("Last, First") and `SIS Login ID` ("NETID@WISC.EDU") columns, skips the "Points Possible" row,
+    takes the netid from before the `@`, and stores the given name(s) title-cased.
+  - `process_roster_rows(db, course_id, rows)` — the same upsert for rows already mapped to
+    `netid` / `full_name` / `email` by the frontend's column-mapping step.
+- `export_service.py` — CSV downloads; both functions return `(filename, bytes)` and raise
+  `ValueError` for an unknown session.
+  - `build_session_csv(db, session_id)` — raw scores: `Player, Q1..Qn, Total`, one row per player with
+    a score. Used by both the host and the admin export.
+  - `build_canvas_csv(db, session_id, ...)` — Canvas gradebook import format: `Student, ID, SIS User
+    ID, SIS Login ID, Section`, then one score column (titled `assignment_title`, default "Quiz
+    Score") or, with `per_question`, one per question, plus a "Points Possible" row. Uses the roster
+    name when the netid is on the roster and `netid@sis_domain` as the login, and skips players
+    without a netid when `roster_only` is true. Admin route only.
+- `report_service.py` — `build_session_report(db, session_id)` returns `(filename, html_bytes)`: a
+  self-contained HTML page with aggregate stats only, no names or individual scores. Called by
+  `routers/admin`.
+  - Shows the game, course, date, player count and max points; a card per question (type and grading
+    badges, time and points, prompt, an answered/correct summary); and a score histogram with the
+    average, high and maximum score.
+  - Charts: a bar chart for multiple_choice / true_false, a word cloud for fill_in_the_blank, none for
+    multi_select. Answer distributions are rebuilt from `session_scores.answer_data`, because Redis
+    may have expired.
 - `__init__.py` — empty.
 
 ## How it fits in
@@ -40,6 +105,34 @@ immediately so concurrent handlers in other DB sessions see the new status.
 
 `authorise_player` rules: GUEST and ADMIN always pass; a user with a `netid` must be on the course's
 active roster; otherwise a local account needs course access as PLAYER or HOST; else Forbidden.
+
+### Why two stores (MySQL and Redis)
+
+MySQL is the record; Redis is a disposable working set for the game in progress.
+
+| | MySQL | Redis (`state_service`) |
+|---|---|---|
+| Holds | users, courses, games, questions, sessions, one `session_scores` row per answer | room phase / lock / question list, players and connection flags, the current question, who has answered, answer counts |
+| Good at | permanent records, joins and sums (leaderboard, Canvas export, report), FK integrity | fast in-memory sets, counters and hashes read on every socket event; auto-expiry (`room:{code}` after 90 min idle) |
+| Lifetime | permanent | meant to be rebuildable; lost if evicted or flushed |
+
+Redis is needed anyway for the Socket.IO pub/sub manager (production) and the WebSocket rate limiter.
+To keep Redis disposable, `record_answer` writes every answer to MySQL immediately, and
+`restore_from_mysql` was meant to rebuild a session from it: it sums each player's points, finds the
+last question with any score row, and returns the next question to resume on. It is not wired in
+(see Gotchas), and it would not restore player names, the room JSON or the answered sets.
+
+The price is two sources of truth: the room status lives in both (`GameSession.status` and the room
+JSON's `status`, updated in separate steps), scores exist as a Redis running total and as MySQL
+sums, and Redis keys can be evicted while `session:{id}:*` keys never expire. The project's own
+reasons (`README.md`, `docs/realtime.md`) are low-latency reads and state that is ephemeral and
+per-room. The real pressure is the answer burst: one answer costs about a dozen Redis calls, a room
+of up to `max_players` answers in a short window, and everyone bumps the same few counters. That is
+cheap in Redis; in MySQL it would be a burst of small queries on an engine with the default
+connection pool (`database.py` sets no `pool_size`), plus row-lock contention if the counters were
+SQL rows. A MySQL-only design is feasible, since the answered set, counts and distribution are
+derivable from `session_scores`, and it would remove the sync problems above, but it would need pool
+tuning and a small per-session state row.
 
 ## Gotchas
 
