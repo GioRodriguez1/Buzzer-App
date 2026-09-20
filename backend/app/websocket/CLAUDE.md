@@ -6,11 +6,38 @@ runs here.
 
 ## Contents
 
-- `gateway.py` — the `socketio.AsyncServer` (`sio`) and every handler: `connect` / `disconnect`,
-  `join_room`, `rejoin_room`, `host_advance`, `submit_answer`, `host_lock_question`. Also the
-  background tasks (`_question_timer_task`, `_host_abandon_task`, `_auto_unlock_for_host`) and the
-  payload builders (`_question_payload`, `_answer_reveal`). Uses the Redis pub/sub client manager
-  outside development, the in-memory manager in development.
+- `gateway.py` — the `socketio.AsyncServer` (`sio`; Redis pub/sub client manager outside
+  development, in-memory manager in development) and every handler. Module state: `_sid_ctx` (socket
+  id -> `{user_id, role, room_code, session_id}`, set on join), `_timer_tasks` and `_abandon_tasks`
+  (asyncio tasks per session), and `_db()`, an auto-commit / auto-rollback DB session.
+  - `connect(sid, environ, auth)` — production-only per-IP connection limit through Redis (fail-open,
+    bypassed by a matching `stress_key`), then `authenticate_socket`; on success it stores only
+    `user_id` in the socket.io session. Returning `False` rejects the connection.
+  - `disconnect(sid)` — a player is marked disconnected and the host gets `player_left`. A host who
+    drops mid-game locks the running question (saving the time left), the room gets
+    `host_disconnected` with an `abandonAt` time, and the 5-minute `_host_abandon_task` starts.
+  - `join_room` `{room_code, role}` — HOST (must be the session's host or an ADMIN) or PLAYER (the
+    session must be LOBBY or IN_PROGRESS and the user must pass `authorise_player`). Registers the
+    socket in its rooms and `_sid_ctx`, tells the host `player_joined`, replies `sync_state`, and
+    pushes the open question to a player who joins late. A host join cancels any abandon countdown.
+  - `rejoin_room` `{room_code}` — re-establishes membership after a dropped connection, inferring the
+    role; re-adds a player whose Redis record is gone; replies `sync_state`.
+  - `host_advance` — the game loop: starts the game, ends a question, or moves to the next question
+    or `game_over`, depending on `question_phase` (see "The game loop"). Host only.
+  - `submit_answer` `{question_id, answer_data, answer_time_ms}` — runs the guards (PLAYER, phase
+    QUESTION, not locked, id matches the current question, not already answered, session
+    IN_PROGRESS, multi_select shape), then `game_service.record_answer`. The player gets
+    `answer_received`; the host gets `answer_status`, and `answer_phase_ended` once everyone has
+    answered.
+  - `host_lock_question` — toggles the lock; locking stops the countdown and stores the time left,
+    unlocking resumes it. Host only.
+  - Background tasks: `_question_timer_task` (after the time limit, tells the host
+    `answer_phase_ended`, then auto-locks 0.5 s later), `_host_abandon_task` (after 300 s, marks the
+    game ABANDONED and sends `game_abandoned`), `_auto_unlock_for_host` (when the host returns,
+    unlocks a question the disconnect had locked and restarts its timer).
+  - Helpers: `_question_payload` (the client-safe question), `_host_question_payload` (full payload
+    for the host's `sync_state`), `_answer_reveal` (correct-answer facts derived from `answer_data`),
+    `_emit_error`, `_client_ip`, `_host_room` / `_user_room` (room names).
 - `events.py` — event-name constants, imported as `E`. Client to server: `join_room`, `rejoin_room`,
   `host_advance`, `host_lock_question`, `submit_answer`. Server to room: `new_question`,
   `question_results`, `game_over`, `player_joined`, `player_left`, `host_disconnected`,
@@ -27,17 +54,64 @@ runs here.
 server entrypoint is `app.main:asgi_app`, not `app.main:app`. The gateway calls
 `services/game_service` (lifecycle, scoring, leaderboards) and `services/state_service` (all Redis
 state), queries `models/` directly for a few things, and uses its own auto-commit `_db()` session
-instead of `get_db`. Socket rooms: `{code}` (everyone), `{code}:host` (host only), `user:{id}`
-(per-player payloads, so players never see each other's scores).
+instead of `get_db`.
 
-Game flow lives in `on_host_advance`, keyed on `question_phase` in the Redis room JSON: `None`
-(lobby) -> `host_advance` starts the game and emits `new_question` (`QUESTION`) -> `host_advance`
-emits `question_results` (`RESULTS`) -> `host_advance` sends the next question, or `game_over`
-(`COMPLETED`). There is no separate start event. `host_lock_question` toggles the lock and
-pauses/resumes the countdown; on timer expiry the host gets `answer_phase_ended` and the question
-auto-locks 0.5 s later. Fields the gateway adds to the room JSON: `question_phase`, `question_index`,
-`question_ids`, `question_locked`, `timer_remaining_seconds`, `question_locked_by_disconnect`,
-`host_sid`, `status`.
+### What the gateway is
+
+REST creates the room; once clients connect, the gateway is the referee for the whole game. It
+tracks three things: who each socket is (`_sid_ctx`, read by every handler, so identity and role
+never come from the message: a player cannot submit as someone else, and only a socket that joined
+as HOST can advance the game); the game itself (the Redis room JSON plus MySQL sessions and scores,
+through the services); and two kinds of timer (in-process asyncio tasks).
+
+### Who hears what
+
+| Socket.IO room | Members | Used for |
+|---|---|---|
+| `{code}` | host and all players | `new_question`, `question_locked` / `question_unlocked`, `host_disconnected`, `game_abandoned` |
+| `{code}:host` | host only | `player_joined`, `player_left`, `answer_status`, `answer_phase_ended`, and the host's `question_results` (distribution chart) and `game_over` (anonymous scores) |
+| `user:{id}` | one player's sockets | that player's `question_results` (own points, score, rank) and `game_over` (own summary) |
+
+`answer_received`, `sync_state` and `error` go to a single socket id.
+
+### The game loop (`host_advance`)
+
+Keyed on `question_phase` in the Redis room JSON. There is no separate start event.
+
+```
+lobby (phase None)
+  | host_advance: start_game, load the question list
+  v
+QUESTION    new_question to the room, countdown starts
+  |         players submit_answer; host may lock / unlock
+  | host_advance
+  v
+RESULTS     host: answer distribution; each player: own points and rank
+  | host_advance
+  +-- more questions --> back to QUESTION
+  +-- none left -------> COMPLETED: game_over (host: anonymous scores; each player: own summary)
+```
+
+The game never advances by itself. When everyone has answered, or the timer expires, the host is
+only notified (`answer_phase_ended`; on expiry the question also auto-locks 0.5 s later), and the
+host still presses advance to show results. Fields the gateway adds to the room JSON:
+`question_phase`, `question_index`, `question_ids`, `question_locked`, `timer_remaining_seconds`,
+`question_locked_by_disconnect`, `host_sid`, `status`.
+
+### Host disconnects
+
+If the host drops while the game is IN_PROGRESS, the running question is locked with its remaining
+time saved, the room gets `host_disconnected` with an `abandonAt` time, and a 5-minute countdown
+starts. If the host rejoins first (`join_room` or `rejoin_room`), the countdown is cancelled and
+`_auto_unlock_for_host` unlocks the question and restarts its timer with the saved time. If not, the
+game is marked ABANDONED and the room's Redis keys are deleted. A host who drops during the lobby
+starts no countdown.
+
+### Safety design
+
+The server never trusts the client. `answer_data` is never forwarded to browsers: `_answer_reveal`
+derives only correct-answer facts, and only at results time. Personal results go to the player's
+own `user:{id}` room, and the host's charts and final scores carry no names.
 
 ## Gotchas
 
@@ -75,6 +149,5 @@ auto-locks 0.5 s later. Fields the gateway adds to the room JSON: `question_phas
   `X-Real-IP` value — spoofable unless the proxy overwrites it. A matching `stress_key` in the auth
   dict bypasses it when `STRESS_TEST_KEY` is set. The JWT is checked only at connect, so an expired
   token does not drop a live socket.
-- A host disconnecting during the lobby starts no abandon countdown; only `IN_PROGRESS` does. Errors
-  reach clients as `error {"message": str(exc)}`, i.e. raw exception text. `socket_app` at the top
-  of `gateway.py` is unused; `main.py` builds its own wrapper.
+- Errors reach clients as `error {"message": str(exc)}`, i.e. raw exception text. `socket_app` at the
+  top of `gateway.py` is unused; `main.py` builds its own wrapper.
