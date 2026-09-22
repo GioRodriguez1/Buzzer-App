@@ -6,7 +6,13 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Card, CardContent, CardHeader } from '../components/ui/card';
 
-type QuestionType = 'multiple_choice' | 'true_false' | 'fill_in_the_blank' | 'multi_select';
+type QuestionType =
+  | 'multiple_choice'
+  | 'true_false'
+  | 'fill_in_the_blank'
+  | 'multi_select'
+  | 'click_region'
+  | 'numeric_estimate';
 type GradingType = 'ACCURACY' | 'COMPLETENESS';
 
 interface Question {
@@ -79,6 +85,19 @@ interface FormState {
   fibEditDistance: number;
   // multi_select
   msOptions: McOption[];
+  // click_region
+  clickImageUrl: string;
+  clickTargetX: number;
+  clickTargetY: number;
+  clickFullRadius: number;
+  clickPartialRadius: number;
+  clickPartialRatio: number;
+  // numeric_estimate
+  numericUnit: string;
+  numericCorrectValue: number;
+  numericFullTolerance: number;
+  numericPartialTolerance: number;
+  numericPartialRatio: number;
 }
 
 const defaultForm = (): FormState => ({
@@ -93,6 +112,17 @@ const defaultForm = (): FormState => ({
   fibAnswers: [{ text: '', points: 1 }],
   fibEditDistance: 0,
   msOptions: [{ text: '', points: 1 }, { text: '', points: 1 }],
+  clickImageUrl: '',
+  clickTargetX: 0.5,
+  clickTargetY: 0.5,
+  clickFullRadius: 0.03,
+  clickPartialRadius: 0.08,
+  clickPartialRatio: 0.5,
+  numericUnit: '',
+  numericCorrectValue: 0,
+  numericFullTolerance: 0,
+  numericPartialTolerance: 1,
+  numericPartialRatio: 0.5,
 });
 
 function questionToForm(q: Question): FormState {
@@ -125,6 +155,20 @@ function questionToForm(q: Question): FormState {
     base.msOptions = opts.length
       ? opts.map((text, i) => ({ text, points: pts[i] ?? 1 }))
       : [{ text: '', points: 1 }, { text: '', points: 1 }];
+  } else if (q.type === 'click_region') {
+    base.clickImageUrl = (q.config['imageUrl'] as string) ?? '';
+    const target = q.answer_data['target'] as { x: number; y: number } | undefined;
+    base.clickTargetX = target?.x ?? 0.5;
+    base.clickTargetY = target?.y ?? 0.5;
+    base.clickFullRadius = (q.answer_data['fullCreditRadius'] as number) ?? 0.03;
+    base.clickPartialRadius = (q.answer_data['partialCreditRadius'] as number) ?? 0.08;
+    base.clickPartialRatio = (q.answer_data['partialCreditRatio'] as number) ?? 0.5;
+  } else if (q.type === 'numeric_estimate') {
+    base.numericUnit = (q.config['unit'] as string) ?? '';
+    base.numericCorrectValue = (q.answer_data['correctValue'] as number) ?? 0;
+    base.numericFullTolerance = (q.answer_data['fullCreditTolerance'] as number) ?? 0;
+    base.numericPartialTolerance = (q.answer_data['partialCreditTolerance'] as number) ?? 1;
+    base.numericPartialRatio = (q.answer_data['partialCreditRatio'] as number) ?? 0.5;
   }
   return base;
 }
@@ -144,13 +188,39 @@ function formToPayload(form: FormState) {
     const p = buildMsPayload(form.msOptions.filter((o) => o.text.trim()));
     config = p.config;
     answer_data = p.answer_data;
+  } else if (form.type === 'click_region') {
+    config = { imageUrl: form.clickImageUrl };
+    answer_data =
+      form.grading === 'ACCURACY'
+        ? {
+            target: { x: form.clickTargetX, y: form.clickTargetY },
+            fullCreditRadius: form.clickFullRadius,
+            partialCreditRadius: form.clickPartialRadius,
+            partialCreditRatio: form.clickPartialRatio,
+          }
+        : {};
+  } else if (form.type === 'numeric_estimate') {
+    config = form.numericUnit.trim() ? { unit: form.numericUnit.trim() } : {};
+    answer_data =
+      form.grading === 'ACCURACY'
+        ? {
+            correctValue: form.numericCorrectValue,
+            fullCreditTolerance: form.numericFullTolerance,
+            partialCreditTolerance: form.numericPartialTolerance,
+            partialCreditRatio: form.numericPartialRatio,
+          }
+        : {};
   } else {
     const p = buildFibPayload(form.fibAnswers.filter((a) => a.text.trim()), form.fibEditDistance);
     config = p.config;
     answer_data = p.answer_data;
   }
   const points_value =
-    form.grading === 'COMPLETENESS'
+    // click_region/numeric_estimate have no sub-option array to derive points from — always
+    // whatever's typed into the Points value field, under either grading mode.
+    form.type === 'click_region' || form.type === 'numeric_estimate'
+      ? form.pointsValue
+      : form.grading === 'COMPLETENESS'
       ? form.pointsValue
       : form.type === 'multiple_choice'
       ? Math.max(0, ...form.mcOptions.map((o) => o.points))
@@ -168,6 +238,74 @@ function formToPayload(form: FormState) {
     time_limit_seconds: form.timeLimitSeconds,
     points_value,
   };
+}
+
+function ClickRegionPicker({
+  imageUrl,
+  x,
+  y,
+  onPick,
+}: {
+  imageUrl: string;
+  x: number;
+  y: number;
+  onPick: (x: number, y: number) => void;
+}) {
+  // Debounce what's actually rendered/loaded: without this, typing the URL out character by
+  // character (rather than pasting it) would attempt to load — and fail on — every incomplete
+  // intermediate string, flickering the error message on each keystroke.
+  const [debouncedUrl, setDebouncedUrl] = useState(imageUrl);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedUrl(imageUrl), 400);
+    return () => clearTimeout(timer);
+  }, [imageUrl]);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [debouncedUrl]);
+
+  if (!debouncedUrl) {
+    return <p className="text-slate-500 text-xs">Enter an image URL to place the target.</p>;
+  }
+  if (failed) {
+    return (
+      <p className="text-red-400 text-xs">
+        This URL is blocked or couldn't be loaded — please choose another image (e.g. avoid
+        sites with hotlink/bot protection; a plain image host or something like placehold.co
+        tends to work).{' '}
+        <button
+          type="button"
+          onClick={() => setFailed(false)}
+          className="underline hover:text-red-300"
+        >
+          Retry
+        </button>
+      </p>
+    );
+  }
+  function handleClick(e: React.MouseEvent<HTMLImageElement>) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / rect.width;
+    const py = (e.clientY - rect.top) / rect.height;
+    onPick(Math.min(1, Math.max(0, px)), Math.min(1, Math.max(0, py)));
+  }
+  return (
+    <div className="relative inline-block max-w-full">
+      <img
+        src={debouncedUrl}
+        onClick={handleClick}
+        onError={() => setFailed(true)}
+        className="max-w-full rounded-lg border border-slate-600 cursor-crosshair"
+        alt="Click to place the target"
+      />
+      <div
+        className="absolute w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-red-500 border-2 border-white pointer-events-none"
+        style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+      />
+    </div>
+  );
 }
 
 function QuestionForm({
@@ -202,6 +340,8 @@ function QuestionForm({
             <option value="true_false">True / False</option>
             <option value="fill_in_the_blank">Fill in the Blank</option>
             <option value="multi_select">Multi-Select (Select All That Apply)</option>
+            <option value="click_region">Click the Region</option>
+            <option value="numeric_estimate">Numeric Estimate</option>
           </select>
         </div>
         <div className="flex-1">
@@ -459,6 +599,139 @@ function QuestionForm({
         </div>
       )}
 
+      {form.type === 'click_region' && (
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Image URL</label>
+            <Input
+              placeholder="https://…"
+              value={form.clickImageUrl}
+              onChange={(e) => set('clickImageUrl', e.target.value)}
+              className="text-sm"
+            />
+          </div>
+          {form.grading === 'ACCURACY' && (
+            <>
+              <div>
+                <label className="block text-xs text-slate-400 mb-2">
+                  Click the image to place the target
+                </label>
+                <ClickRegionPicker
+                  imageUrl={form.clickImageUrl}
+                  x={form.clickTargetX}
+                  y={form.clickTargetY}
+                  onPick={(x, y) => {
+                    set('clickTargetX', x);
+                    set('clickTargetY', y);
+                  }}
+                />
+              </div>
+              <div className="flex gap-4">
+                <div>
+                  <span className="text-slate-300 text-sm">Full-credit radius:</span>
+                  <Input
+                    type="number"
+                    value={form.clickFullRadius}
+                    onChange={(e) => set('clickFullRadius', Number(e.target.value))}
+                    className="w-28 mt-1 text-sm"
+                    min="0"
+                    step="any"
+                  />
+                </div>
+                <div>
+                  <span className="text-slate-300 text-sm">Partial-credit radius:</span>
+                  <Input
+                    type="number"
+                    value={form.clickPartialRadius}
+                    onChange={(e) => set('clickPartialRadius', Number(e.target.value))}
+                    className="w-28 mt-1 text-sm"
+                    min="0"
+                    step="any"
+                  />
+                </div>
+                <div>
+                  <span className="text-slate-300 text-sm">Partial credit ratio:</span>
+                  <Input
+                    type="number"
+                    value={form.clickPartialRatio}
+                    onChange={(e) => set('clickPartialRatio', Number(e.target.value))}
+                    className="w-28 mt-1 text-sm"
+                    min="0"
+                    max="1"
+                    step="any"
+                  />
+                </div>
+              </div>
+              <p className="text-slate-500 text-xs">
+                Radii are fractions of the image's width/height (0–1), not pixels.
+              </p>
+            </>
+          )}
+        </div>
+      )}
+
+      {form.type === 'numeric_estimate' && (
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Unit (optional)</label>
+            <Input
+              placeholder="e.g. years, km, °F"
+              value={form.numericUnit}
+              onChange={(e) => set('numericUnit', e.target.value)}
+              className="w-48 text-sm"
+            />
+          </div>
+          {form.grading === 'ACCURACY' && (
+            <div className="flex gap-4 flex-wrap">
+              <div>
+                <span className="text-slate-300 text-sm">Correct value:</span>
+                <Input
+                  type="number"
+                  value={form.numericCorrectValue}
+                  onChange={(e) => set('numericCorrectValue', Number(e.target.value))}
+                  className="w-28 mt-1 text-sm"
+                  step="any"
+                />
+              </div>
+              <div>
+                <span className="text-slate-300 text-sm">Full-credit tolerance (±):</span>
+                <Input
+                  type="number"
+                  value={form.numericFullTolerance}
+                  onChange={(e) => set('numericFullTolerance', Number(e.target.value))}
+                  className="w-28 mt-1 text-sm"
+                  min="0"
+                  step="any"
+                />
+              </div>
+              <div>
+                <span className="text-slate-300 text-sm">Partial-credit tolerance (±):</span>
+                <Input
+                  type="number"
+                  value={form.numericPartialTolerance}
+                  onChange={(e) => set('numericPartialTolerance', Number(e.target.value))}
+                  className="w-28 mt-1 text-sm"
+                  min="0"
+                  step="any"
+                />
+              </div>
+              <div>
+                <span className="text-slate-300 text-sm">Partial credit ratio:</span>
+                <Input
+                  type="number"
+                  value={form.numericPartialRatio}
+                  onChange={(e) => set('numericPartialRatio', Number(e.target.value))}
+                  className="w-28 mt-1 text-sm"
+                  min="0"
+                  max="1"
+                  step="any"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Time + points */}
       <div className="flex gap-4">
         <div>
@@ -472,7 +745,9 @@ function QuestionForm({
             max="300"
           />
         </div>
-        {form.grading === 'COMPLETENESS' && (
+        {(form.grading === 'COMPLETENESS' ||
+          form.type === 'click_region' ||
+          form.type === 'numeric_estimate') && (
           <div>
             <label className="block text-xs text-slate-400 mb-1">Points value</label>
             <Input
@@ -599,6 +874,8 @@ export default function QuestionEditorPage() {
     true_false: 'T/F',
     fill_in_the_blank: 'Fill',
     multi_select: 'Multi',
+    click_region: 'Click',
+    numeric_estimate: 'Numeric',
   };
 
   if (loading) return <div className="p-8 text-slate-400">Loading\u2026</div>;
@@ -758,6 +1035,36 @@ export default function QuestionEditorPage() {
                           </div>
                         );
                       })}
+                    </div>
+                  )}
+
+                  {q.type === 'click_region' && (() => {
+                    const imageUrl = q.config['imageUrl'] as string | undefined;
+                    const target = q.answer_data['target'] as { x: number; y: number } | undefined;
+                    return (
+                      <div className="mt-2">
+                        {imageUrl ? (
+                          <div className="relative inline-block w-32">
+                            <img src={imageUrl} className="w-32 rounded border border-slate-600" alt="" />
+                            {target && (
+                              <div
+                                className="absolute w-2.5 h-2.5 -ml-[5px] -mt-[5px] rounded-full bg-red-500 border border-white pointer-events-none"
+                                style={{ left: `${target.x * 100}%`, top: `${target.y * 100}%` }}
+                              />
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-500">No image URL set</span>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {q.type === 'numeric_estimate' && (
+                    <div className="mt-2 text-xs text-slate-400">
+                      Correct: {String(q.answer_data['correctValue'] ?? '—')}
+                      {' '}(full ±{String(q.answer_data['fullCreditTolerance'] ?? 0)}, half ±
+                      {String(q.answer_data['partialCreditTolerance'] ?? 0)})
                     </div>
                   )}
                 </div>

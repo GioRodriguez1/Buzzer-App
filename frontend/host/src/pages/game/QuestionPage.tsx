@@ -25,6 +25,8 @@ export default function QuestionPage() {
     true_false: 'True / False',
     fill_in_the_blank: 'Fill in the Blank',
     multi_select: 'Multi-Select',
+    click_region: 'Click the Region',
+    numeric_estimate: 'Numeric Estimate',
   };
 
   function editDistanceLabel(d: number): string {

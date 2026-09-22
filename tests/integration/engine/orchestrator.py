@@ -27,12 +27,15 @@ async def run_game(
     player_tokens: list[str],
     room_code: str,
     scenario: GameScenario,
-) -> list[dict]:
+) -> tuple[list[dict], list[list[dict]]]:
     """
     Drive a complete game session end-to-end.
 
-    Returns a list of game_over payloads, one per player, in the same order
-    as `player_tokens`.  Raises on any socket error or timeout.
+    Returns (game_over_payloads, question_results_payloads): the first a list of game_over
+    payloads one per player; the second, per player, that player's question_results payload
+    for each question in order — the live RESULTS-phase payload (isCorrect, yourPoints, ...),
+    which is a separate payload/code path from game_over's questionSummary. Both lists are in
+    the same order as `player_tokens`. Raises on any socket error or timeout.
     """
     host = TestSocketClient(base_url, host_token, "host")
     players = [
@@ -40,6 +43,7 @@ async def run_game(
         for i, t in enumerate(player_tokens)
     ]
     all_clients = [host, *players]
+    question_results_payloads: list[list[dict]] = [[] for _ in players]
 
     try:
         # ── Connect ────────────────────────────────────────────────────────
@@ -104,9 +108,11 @@ async def run_game(
             # QUESTION → RESULTS
             await host.emit("host_advance", {})
             await host.wait_for("question_results", _EVENT_TIMEOUT)
-            await asyncio.gather(*[
+            results = await asyncio.gather(*[
                 p.wait_for("question_results", _EVENT_TIMEOUT) for p in players
             ])
+            for p_idx, r in enumerate(results):
+                question_results_payloads[p_idx].append(r)
 
             # RESULTS → next QUESTION (or GAME_OVER for the last question)
             await host.emit("host_advance", {})
@@ -118,7 +124,7 @@ async def run_game(
         ])
 
         logger.info("Game complete — collected %d player payloads", len(game_over_payloads))
-        return list(game_over_payloads)
+        return list(game_over_payloads), question_results_payloads
 
     finally:
         await asyncio.gather(
@@ -134,13 +140,15 @@ async def run_game_with_timer_expiry(
     room_code: str,
     scenario: GameScenario,
     timer_seconds: int = 2,
-) -> list[dict]:
+) -> tuple[list[dict], list[list[dict]]]:
     """
     Variant of run_game where the host does NOT advance after new_question —
     instead the test waits for the server-side timer to fire (answer_phase_ended),
     then the host advances to results.  Requires --fast (short time_limit_seconds).
 
     Use this for edge cases that specifically test timer-expiry behaviour.
+
+    Returns (game_over_payloads, question_results_payloads) — see run_game's docstring.
     """
     host = TestSocketClient(base_url, host_token, "host")
     players = [
@@ -148,6 +156,7 @@ async def run_game_with_timer_expiry(
         for i, t in enumerate(player_tokens)
     ]
     all_clients = [host, *players]
+    question_results_payloads: list[list[dict]] = [[] for _ in players]
 
     try:
         await asyncio.gather(*[c.connect() for c in all_clients])
@@ -190,9 +199,11 @@ async def run_game_with_timer_expiry(
             # Now host advances to results
             await host.emit("host_advance", {})
             await host.wait_for("question_results", _EVENT_TIMEOUT)
-            await asyncio.gather(*[
+            results = await asyncio.gather(*[
                 p.wait_for("question_results", _EVENT_TIMEOUT) for p in players
             ])
+            for p_idx, r in enumerate(results):
+                question_results_payloads[p_idx].append(r)
 
             await host.emit("host_advance", {})
 
@@ -201,7 +212,7 @@ async def run_game_with_timer_expiry(
             p.wait_for("game_over", _EVENT_TIMEOUT) for p in players
         ])
 
-        return list(game_over_payloads)
+        return list(game_over_payloads), question_results_payloads
 
     finally:
         await asyncio.gather(

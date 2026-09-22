@@ -116,7 +116,8 @@ class GameResponse(BaseModel):
 class QuestionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: str = Field(
-        ..., pattern="^(multiple_choice|true_false|fill_in_the_blank|multi_select)$"
+        ...,
+        pattern="^(multiple_choice|true_false|fill_in_the_blank|multi_select|click_region|numeric_estimate)$",
     )
     grading_type: str = Field(..., pattern="^(ACCURACY|COMPLETENESS)$")
     prompt: str = Field(..., min_length=1, max_length=2000)
@@ -182,13 +183,63 @@ class QuestionCreate(BaseModel):
                     )
                 if any(not isinstance(p, (int, float)) for p in pts):
                     raise ValueError("answer_points values must be numbers")
+        if self.type == "click_region":
+            image_url = self.config.get("imageUrl")
+            if not isinstance(image_url, str) or not image_url.strip():
+                raise ValueError(
+                    "click_region config must have a non-empty 'imageUrl' string"
+                )
+            if self.grading_type == "ACCURACY":
+                target = self.answer_data.get("target")
+                if not isinstance(target, dict):
+                    raise ValueError(
+                        "ACCURACY click_region answer_data must have a 'target' object"
+                    )
+                tx, ty = target.get("x"), target.get("y")
+                if (
+                    not isinstance(tx, (int, float))
+                    or not isinstance(ty, (int, float))
+                    or not (0 <= tx <= 1)
+                    or not (0 <= ty <= 1)
+                ):
+                    raise ValueError("target.x and target.y must be numbers in [0, 1]")
+                full_r = self.answer_data.get("fullCreditRadius")
+                partial_r = self.answer_data.get("partialCreditRadius")
+                ratio = self.answer_data.get("partialCreditRatio")
+                if not isinstance(full_r, (int, float)) or full_r <= 0:
+                    raise ValueError("fullCreditRadius must be a positive number")
+                if not isinstance(partial_r, (int, float)) or partial_r < full_r:
+                    raise ValueError(
+                        "partialCreditRadius must be a number >= fullCreditRadius"
+                    )
+                if not isinstance(ratio, (int, float)) or not (0 <= ratio <= 1):
+                    raise ValueError("partialCreditRatio must be a number in [0, 1]")
+        if self.type == "numeric_estimate" and self.grading_type == "ACCURACY":
+            correct_value = self.answer_data.get("correctValue")
+            full_t = self.answer_data.get("fullCreditTolerance")
+            partial_t = self.answer_data.get("partialCreditTolerance")
+            ratio = self.answer_data.get("partialCreditRatio")
+            if not isinstance(correct_value, (int, float)):
+                raise ValueError("correctValue must be a number")
+            if (
+                not isinstance(full_t, (int, float))
+                or not isinstance(partial_t, (int, float))
+                or not (0 <= full_t <= partial_t)
+            ):
+                raise ValueError(
+                    "fullCreditTolerance and partialCreditTolerance must be numbers "
+                    "with 0 <= fullCreditTolerance <= partialCreditTolerance"
+                )
+            if not isinstance(ratio, (int, float)) or not (0 <= ratio <= 1):
+                raise ValueError("partialCreditRatio must be a number in [0, 1]")
         return self
 
 
 class QuestionUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: str | None = Field(
-        None, pattern="^(multiple_choice|true_false|fill_in_the_blank|multi_select)$"
+        None,
+        pattern="^(multiple_choice|true_false|fill_in_the_blank|multi_select|click_region|numeric_estimate)$",
     )
     grading_type: str | None = Field(None, pattern="^(ACCURACY|COMPLETENESS)$")
     prompt: str | None = Field(None, min_length=1, max_length=2000)

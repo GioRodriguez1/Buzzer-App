@@ -160,6 +160,20 @@ def _answer_reveal(q: Question) -> dict:
             "type": "multi_select",
             "answerPoints": q.answer_data.get("answer_points", []),
         }
+    if q.type == "numeric_estimate":
+        return {
+            "type": "numeric_estimate",
+            "correctValue": q.answer_data.get("correctValue"),
+            "fullCreditTolerance": q.answer_data.get("fullCreditTolerance"),
+            "partialCreditTolerance": q.answer_data.get("partialCreditTolerance"),
+        }
+    if q.type == "click_region":
+        return {
+            "type": "click_region",
+            "target": q.answer_data.get("target"),
+            "fullCreditRadius": q.answer_data.get("fullCreditRadius"),
+            "partialCreditRadius": q.answer_data.get("partialCreditRadius"),
+        }
     return {}
 
 
@@ -873,13 +887,15 @@ async def _on_host_advance_impl(sid: str) -> None:
             from ..models.session import SessionScore as _Score
 
             q_score_rows = await db.execute(
-                sa_select(_Score.user_id, _Score.points_awarded).where(
+                sa_select(
+                    _Score.user_id, _Score.points_awarded, _Score.is_correct
+                ).where(
                     _Score.session_id == session_id,
                     _Score.question_id == question.id,
                 )
             )
-            q_scores: dict[str, int] = {
-                r.user_id: r.points_awarded for r in q_score_rows
+            q_scores: dict[str, tuple[float, bool]] = {
+                r.user_id: (r.points_awarded, r.is_correct) for r in q_score_rows
             }
 
             # Bar-chart results → host (no player names)
@@ -902,12 +918,14 @@ async def _on_host_advance_impl(sid: str) -> None:
             }
             for player in players:
                 uid = player["user_id"]
+                points, is_correct = q_scores.get(uid, (0, False))
                 await sio.emit(
                     E.QUESTION_RESULTS,
                     {
                         "questionId": question.id,
                         "answerReveal": reveal,
-                        "yourPoints": q_scores.get(uid, 0),
+                        "yourPoints": points,
+                        "isCorrect": is_correct,
                         "yourScore": player.get("score", 0),
                         "yourRank": rank_map.get(uid, len(players)),
                         "playerCount": len(players),

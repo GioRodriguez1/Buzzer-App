@@ -9,6 +9,7 @@ import bleach
 import structlog
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response, StreamingResponse
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -371,6 +372,46 @@ async def update_question(
     question = result.scalar_one_or_none()
     if not question:
         raise NotFoundError(f"Question {question_id} not found in game {game_id}")
+
+    # PUT/POST validation symmetry: re-run the same structural check create() runs whenever a
+    # field that check depends on is being changed. grading_type must trigger this too, not just
+    # type/config/answer_data — flipping grading_type alone can leave a stale answer_data from
+    # the question's previous grading mode.
+    if (
+        body.type is not None
+        or body.grading_type is not None
+        or body.config is not None
+        or body.answer_data is not None
+    ):
+        merged = {
+            "type": body.type if body.type is not None else question.type,
+            "grading_type": (
+                body.grading_type
+                if body.grading_type is not None
+                else question.grading_type
+            ),
+            "prompt": body.prompt if body.prompt is not None else question.prompt,
+            "config": body.config if body.config is not None else question.config,
+            "answer_data": (
+                body.answer_data
+                if body.answer_data is not None
+                else question.answer_data
+            ),
+            "time_limit_seconds": (
+                body.time_limit_seconds
+                if body.time_limit_seconds is not None
+                else question.time_limit_seconds
+            ),
+            "points_value": (
+                body.points_value
+                if body.points_value is not None
+                else question.points_value
+            ),
+        }
+        try:
+            QuestionCreate(**merged)
+        except ValidationError as exc:
+            raise HTTPException(422, f"Invalid question structure: {exc}") from exc
 
     if body.type is not None:
         question.type = body.type

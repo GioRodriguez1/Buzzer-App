@@ -4,7 +4,14 @@ import { Button } from '../../components/ui/button';
 import type { PlayerAnswerReveal, QuestionSummaryItem } from '../../types/game';
 
 function describePlayerAnswer(
-  playerAnswer: { selectedIndex?: number; selectedValue?: boolean; text?: string; selectedIndices?: number[] } | null,
+  playerAnswer: {
+    selectedIndex?: number;
+    selectedValue?: boolean;
+    text?: string;
+    selectedIndices?: number[];
+    value?: number;
+    point?: { x: number; y: number };
+  } | null,
   type: string,
   options: string[] | undefined,
 ): string {
@@ -27,6 +34,13 @@ function describePlayerAnswer(
     if (!indices || indices.length === 0) return 'No selection';
     if (options) return indices.map(i => `${String.fromCharCode(65 + i)} — ${options[i]}`).join(', ');
     return indices.map(i => String.fromCharCode(65 + i)).join(', ');
+  }
+  if (type === 'numeric_estimate') {
+    return typeof playerAnswer.value === 'number' ? String(playerAnswer.value) : '—';
+  }
+  if (type === 'click_region') {
+    const point = playerAnswer.point;
+    return point ? `(${point.x.toFixed(2)}, ${point.y.toFixed(2)})` : '—';
   }
   return '—';
 }
@@ -56,14 +70,26 @@ function describeCorrectAnswer(
       .map(({ i }) => options ? `${String.fromCharCode(65 + i)} — ${options[i]}` : String.fromCharCode(65 + i));
     return correct.join(', ');
   }
+  if (answerReveal.type === 'numeric_estimate') {
+    return String(answerReveal.correctValue);
+  }
+  // click_region: no clean one-line form for a 2D target — omitted by design.
   return '';
+}
+
+function outcomeFor(pointsAwarded: number, maxPoints: number): 'correct' | 'close' | 'incorrect' {
+  if (pointsAwarded === maxPoints) return 'correct';
+  if (pointsAwarded > 0) return 'close';
+  return 'incorrect';
 }
 
 function QuestionRow({ item, index }: { item: QuestionSummaryItem; index: number }) {
   const options = item.config.options;
   const isCompleteness = item.answerReveal.type === 'completeness';
   const noAnswer = !item.playerAnswer;
-  const isCorrect = !isCompleteness && !noAnswer && item.pointsAwarded > 0;
+  const result = outcomeFor(item.pointsAwarded, item.maxPoints);
+  const isCorrect = !isCompleteness && !noAnswer && result === 'correct';
+  const isClose = !isCompleteness && !noAnswer && result === 'close';
   const showCorrectAnswer = !isCompleteness && !isCorrect;
 
   const playerAnswerLabel = describePlayerAnswer(item.playerAnswer, item.type, options);
@@ -86,13 +112,16 @@ function QuestionRow({ item, index }: { item: QuestionSummaryItem; index: number
               <span className="text-indigo-400 text-base">●</span>
             ) : isCorrect ? (
               <span className="text-green-400 text-base">✓</span>
+            ) : isClose ? (
+              <span className="text-amber-400 text-base">~</span>
             ) : (
               <span className="text-red-400 text-base">✗</span>
             )}
             <span className={`text-sm font-semibold truncate ${
               noAnswer ? 'text-slate-600' :
               isCompleteness ? 'text-indigo-300' :
-              isCorrect ? 'text-green-300' : 'text-red-300'
+              isCorrect ? 'text-green-300' :
+              isClose ? 'text-amber-300' : 'text-red-300'
             }`}>
               {playerAnswerLabel}
             </span>
