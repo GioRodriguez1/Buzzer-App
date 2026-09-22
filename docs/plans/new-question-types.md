@@ -551,9 +551,13 @@ existing `"version": 1"`.
   covers the target *point* — the radius and ratio values are still bare number inputs, so an admin
   can't see how large `0.03` actually looks against their image without playing the question
   themselves.
-- **A dead or slow-loading image URL breaks the question with no early warning.** Worth a
-  lightweight check on save (attempt to load the URL, warn if it fails) rather than only discovering
-  it live during a game.
+- **Partially resolved:** `ClickRegionPicker` (`QuestionEditorPage.tsx`) now shows a clear error
+  ("This URL is blocked or couldn't be loaded — please choose another image...") instead of a
+  bare broken-image icon when the `<img>` fires `onerror` — confirmed against a real dead URL
+  (worldatlas.com's hotlink protection returns a Cloudflare challenge page instead of image
+  bytes for any cross-origin `<img>` request). Still open: this only catches it while the admin
+  has the picker open with that URL already typed in — there's still no check *on save*, so a
+  URL that's live while authoring but goes dead later is only discovered live during a game.
 - **Tolerance/radius calibration for both types is entirely on whoever authors the question**, with
   no guardrail beyond the structural validation in #1 (which checks shape, not whether the numbers
   make sense together). Worth a line of help text in the admin form; no code fix planned.

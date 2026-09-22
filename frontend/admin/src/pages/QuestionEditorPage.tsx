@@ -251,8 +251,23 @@ function ClickRegionPicker({
   y: number;
   onPick: (x: number, y: number) => void;
 }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [imageUrl]);
+
   if (!imageUrl) {
     return <p className="text-slate-500 text-xs">Enter an image URL to place the target.</p>;
+  }
+  if (failed) {
+    return (
+      <p className="text-red-400 text-xs">
+        This URL is blocked or couldn't be loaded — please choose another image (e.g. avoid
+        sites with hotlink/bot protection; a plain image host or something like placehold.co
+        tends to work).
+      </p>
+    );
   }
   function handleClick(e: React.MouseEvent<HTMLImageElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -265,6 +280,7 @@ function ClickRegionPicker({
       <img
         src={imageUrl}
         onClick={handleClick}
+        onError={() => setFailed(true)}
         className="max-w-full rounded-lg border border-slate-600 cursor-crosshair"
         alt="Click to place the target"
       />
