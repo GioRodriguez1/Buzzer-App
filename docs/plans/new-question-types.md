@@ -41,10 +41,10 @@ No database migration is needed (full reasoning in Detailed Implementation).
 
 | File | What changes |
 |---|---|
-| `backend/app/schemas/admin.py` | Two new validation branches in `QuestionCreate.validate_structure` |
+| `backend/app/schemas/admin.py` | Widen the `type` field's Pydantic `pattern` regex on **both** `QuestionCreate` and `QuestionUpdate` to admit the two new type strings, plus two new validation branches in `QuestionCreate.validate_structure` |
 | `backend/app/routers/admin.py` | `update_question` — PUT/POST validation-symmetry fix |
 | `backend/app/services/game_service.py` | `calculate_score`, `record_answer`, `get_player_question_summary`, `get_host_question_summary` — new branches in each, plus 2–3 small new shared helper functions |
-| `backend/app/websocket/gateway.py` | `_answer_reveal` — new branches; wherever the RESULTS-phase per-player payload is assembled — new `isCorrect` field |
+| `backend/app/websocket/gateway.py` | `_answer_reveal` — new branches; the `q_score_rows` query and `q_scores` dict in `_on_host_advance_impl` — widen to also carry `is_correct`; the per-player `QUESTION_RESULTS` emit in the same function — new `isCorrect` field |
 | `frontend/admin/src/pages/QuestionEditorPage.tsx` | `FormState`, `questionToForm`, `formToPayload`, `QuestionForm`'s rendered fields, the read-only question-list preview |
 | `frontend/host/src/pages/game/QuestionPage.tsx` | `typeLabel` map |
 | `frontend/host/src/pages/game/ResultsPage.tsx` | Two new results-chart branches |
@@ -54,7 +54,9 @@ No database migration is needed (full reasoning in Detailed Implementation).
 | `frontend/player/src/pages/game/ResultsPage.tsx` | `describeAnswer` additions, the partial-credit "Close!" fix |
 | `frontend/player/src/pages/game/GameOverPage.tsx` | `describePlayerAnswer` / `describeCorrectAnswer` additions |
 | `frontend/player/src/types/game.ts` | New type-union members, new `PlayerAnswerReveal` variants, `QuestionSummaryItem`, `PlayerResultsPayload.isCorrect` |
-| `tests/integration/` | New scoring, validation, and end-to-end test cases (exact file TBD — see "Needs verification" below) |
+| `tests/integration/scenarios/all_question_types.py` | New `QuestionSpec` entries for both new types, per this file's own docstring's 3-step recipe for adding a type |
+| `tests/integration/engine/scoring.py` | New `compute_question_score()` cases mirroring the tiered-distance scoring — kept independent of the backend by design (see its docstring), so this is a **third** copy of the scoring math, not shared with `score_by_distance` |
+| `tests/unit/` or `tests/integration/` (exact file TBD) | Structural-validation rejection tests for malformed `config`/`answer_data`, and a test for the PUT-validation-symmetry fix — no existing file is an obvious home (`tests/unit/` currently only has `test_auth.py`); confirm during implementation |
 | `sample_games/*.json` | At least one new file exercising all six question types |
 
 No database migration file is created.
@@ -128,17 +130,23 @@ existing types already have.
 
 ## Detailed Implementation
 
-### Needs verification before implementing
+### Verified locations (resolved by a goldfish-test read of the actual code)
 
-Two things this spec describes functionally rather than by exact name, because they weren't pinned
-down by reading the code directly — confirm both before writing code against this section:
-
-- **Where `PlayerResultsPayload` is assembled**, inside the RESULTS-phase branch of
-  `websocket/gateway.py`'s `_on_host_advance_impl` (alongside `_answer_reveal`). The exact
-  function/line that builds it is not named here.
-- **Which file under `tests/integration/` is the right place** for the new scoring and end-to-end
-  tests — `tests/integration/test_game_flow.py` and the `tests/integration/scenarios/` directory
-  both look like plausible existing homes; confirm before adding new test files.
+- **Where the RESULTS-phase per-player payload is assembled**: `_on_host_advance_impl`'s
+  `QUESTION` → `RESULTS` branch in `websocket/gateway.py`, inside the `for player in players:`
+  loop that emits `QUESTION_RESULTS` to each player's `user:{id}` room. Immediately above that
+  loop, `q_score_rows` bulk-selects `_Score.user_id, _Score.points_awarded` into
+  `q_scores: dict[str, int]` — **not** `is_correct`. That query and dict both need widening; see
+  "The `isCorrect` fix" below, which previously assumed this value was already available.
+- **Where the new tests go**: `tests/integration/scenarios/all_question_types.py`'s own docstring
+  gives the exact recipe — add a `QuestionSpec` there, add a matching case to
+  `tests/integration/engine/scoring.py::compute_question_score()`, and `test_game_flow.py`'s
+  parametrize picks it up automatically. That second file is a deliberately independent
+  reimplementation of `calculate_score` (its own docstring: "kept intentionally independent of the
+  backend source... if the two ever diverge, the test will catch the discrepancy") — so the
+  tiered-distance scoring math needs its own copy there, separate from `score_by_distance`.
+  Structural-validation and PUT-symmetry tests have no equally obvious existing home
+  (`tests/unit/` currently has only `test_auth.py`) — that one is still open.
 
 ### Data shapes
 
@@ -207,9 +215,18 @@ FUNCTION bucket_click_region(x, y, tier, grid=0.05):
     RETURN f"{round(x/grid)*grid}_{round(y/grid)*grid}:{tier}"
 ```
 
-**1 — `backend/app/schemas/admin.py::QuestionCreate.validate_structure`** — this function already
-checks `config`/`answer_data` shape per type, for the four existing types, as a Pydantic
-`@model_validator`. Add two more branches:
+**1 — `backend/app/schemas/admin.py`** — two changes, in this order:
+
+First, widen the `type` field's Pydantic `pattern` regex on **both** `QuestionCreate` and
+`QuestionUpdate` from `^(multiple_choice|true_false|fill_in_the_blank|multi_select)$` to
+`^(multiple_choice|true_false|fill_in_the_blank|multi_select|click_region|numeric_estimate)$`.
+This has to land first: field-level validation runs before `validate_structure` (a
+`mode="after"` model validator only invoked once every field already passed its own check), so
+without this change every `POST`, `PUT`, or import of either new type 422s on the `type` field
+itself — "String should match pattern" — before the branches added below are ever reached.
+
+Second, `QuestionCreate.validate_structure` already checks `config`/`answer_data` shape per type,
+for the four existing types, as a Pydantic `@model_validator`. Add two more branches:
 ```
 IF type == "click_region":
     REQUIRE config.imageUrl is a non-empty string
@@ -263,7 +280,9 @@ IF type == "click_region":
     RETURN score_by_distance(d, rules.fullCreditRadius, rules.partialCreditRadius,
                               rules.partialCreditRatio, question.points_value)
 ```
-(`rules` = `question.answer_data`, matching the existing branches' naming in this function.)
+(`rules` = `question.answer_data` — a new local name introduced here for readability; the existing
+branches in this function don't share a name like this, they call `question.answer_data.get(...)`
+inline each time, so there's nothing to "match.")
 
 **4 — `backend/app/services/game_service.py::record_answer`** — this function already computes a
 `dist_key` per answer and writes it to Redis via `increment_answer_dist`, feeding the host's live
@@ -317,12 +336,18 @@ in-game screen instead of game-over). Add the same two branches as #5's reveal b
 `_question_payload` (the question sent when it starts) needs no change — `config` already passes
 through to clients generically, with no per-type filtering today.
 
-**The `isCorrect` fix** — add a new field to whatever assembles `PlayerResultsPayload` in the
-RESULTS-phase branch of `_on_host_advance_impl` (see "Needs verification" above for the exact
-location):
+**The `isCorrect` fix** — in `_on_host_advance_impl`'s `QUESTION` → `RESULTS` branch (see "Verified
+locations" above), the `q_score_rows` bulk query currently selects only `_Score.user_id,
+_Score.points_awarded` into `q_scores: dict[str, int]` — `is_correct` is **not** already fetched
+here, so this needs a query change, not just a read of an existing value:
 ```
-score_row = this player's SessionScore for this question   # already looked up for points/rank
-payload.isCorrect = score_row.is_correct                    # NEW field
+q_score_rows = SELECT user_id, points_awarded, is_correct     # add is_correct to the select
+                FROM SessionScore WHERE session_id, question_id = this question
+
+q_scores[user_id] = (points_awarded, is_correct)               # was points_awarded alone
+
+... inside the per-player QUESTION_RESULTS emit:
+payload.isCorrect = q_scores[uid].is_correct                   # NEW field
 ```
 
 ### Frontend — Admin
