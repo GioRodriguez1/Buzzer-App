@@ -251,13 +251,22 @@ function ClickRegionPicker({
   y: number;
   onPick: (x: number, y: number) => void;
 }) {
+  // Debounce what's actually rendered/loaded: without this, typing the URL out character by
+  // character (rather than pasting it) would attempt to load — and fail on — every incomplete
+  // intermediate string, flickering the error message on each keystroke.
+  const [debouncedUrl, setDebouncedUrl] = useState(imageUrl);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    setFailed(false);
+    const timer = setTimeout(() => setDebouncedUrl(imageUrl), 400);
+    return () => clearTimeout(timer);
   }, [imageUrl]);
 
-  if (!imageUrl) {
+  useEffect(() => {
+    setFailed(false);
+  }, [debouncedUrl]);
+
+  if (!debouncedUrl) {
     return <p className="text-slate-500 text-xs">Enter an image URL to place the target.</p>;
   }
   if (failed) {
@@ -265,7 +274,14 @@ function ClickRegionPicker({
       <p className="text-red-400 text-xs">
         This URL is blocked or couldn't be loaded — please choose another image (e.g. avoid
         sites with hotlink/bot protection; a plain image host or something like placehold.co
-        tends to work).
+        tends to work).{' '}
+        <button
+          type="button"
+          onClick={() => setFailed(false)}
+          className="underline hover:text-red-300"
+        >
+          Retry
+        </button>
       </p>
     );
   }
@@ -278,7 +294,7 @@ function ClickRegionPicker({
   return (
     <div className="relative inline-block max-w-full">
       <img
-        src={imageUrl}
+        src={debouncedUrl}
         onClick={handleClick}
         onError={() => setFailed(true)}
         className="max-w-full rounded-lg border border-slate-600 cursor-crosshair"
