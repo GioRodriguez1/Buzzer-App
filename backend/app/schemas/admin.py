@@ -202,9 +202,7 @@ class QuestionCreate(BaseModel):
                     or not (0 <= tx <= 1)
                     or not (0 <= ty <= 1)
                 ):
-                    raise ValueError(
-                        "target.x and target.y must be numbers in [0, 1]"
-                    )
+                    raise ValueError("target.x and target.y must be numbers in [0, 1]")
                 full_r = self.answer_data.get("fullCreditRadius")
                 partial_r = self.answer_data.get("partialCreditRadius")
                 ratio = self.answer_data.get("partialCreditRatio")

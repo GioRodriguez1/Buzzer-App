@@ -293,7 +293,11 @@ async def authorise_player(db: AsyncSession, user: User, session: GameSession) -
 
 
 def score_by_distance(
-    distance: float, full_band: float, partial_band: float, ratio: float, max_points: float
+    distance: float,
+    full_band: float,
+    partial_band: float,
+    ratio: float,
+    max_points: float,
 ) -> ScoreResult:
     """
     Shared tiered-distance scoring for click_region and numeric_estimate: full credit within
