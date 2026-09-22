@@ -48,7 +48,7 @@ No database migration is needed (full reasoning in Detailed Implementation).
 | `frontend/admin/src/pages/QuestionEditorPage.tsx` | `FormState`, `questionToForm`, `formToPayload`, `QuestionForm`'s rendered fields, the read-only question-list preview |
 | `frontend/host/src/pages/game/QuestionPage.tsx` | `typeLabel` map |
 | `frontend/host/src/pages/game/ResultsPage.tsx` | Two new results-chart branches |
-| `frontend/host/src/pages/game/GameOverPage.tsx` | `QuestionCard` — new per-type stat blocks |
+| `frontend/host/src/pages/game/GameOverPage.tsx` | `QuestionCard` — new per-type stat blocks; export `chooseWidth`/`buildBuckets` (currently unexported) so `ResultsPage.tsx` can reuse them |
 | `frontend/host/src/types/game.ts` | New type-union members, new `AnswerReveal` variants, richer `config` shape, `HostQuestionSummaryItem` |
 | `frontend/player/src/pages/game/QuestionPage.tsx` | Two new answer-capture branches |
 | `frontend/player/src/pages/game/ResultsPage.tsx` | `describeAnswer` additions, the partial-credit "Close!" fix |
@@ -212,7 +212,14 @@ FUNCTION score_by_distance(distance, full_band, partial_band, ratio, max_points)
 FUNCTION credit_tier(distance, full_band, partial_band) -> "full" | "partial" | "miss"
 
 FUNCTION bucket_click_region(x, y, tier, grid=0.05):
-    RETURN f"{round(x/grid)*grid}_{round(y/grid)*grid}:{tier}"
+    # round(x/grid)*grid alone is not safe to stringify directly: verified in Python that e.g.
+    # x=0.61 gives 0.6000000000000001 and x=0.3 gives 0.30000000000000004 (binary-float
+    # imprecision), which would silently split what should be one coarse bucket into several
+    # distinct dict keys — defeating the whole point of bucketing. Round the *string*, not just
+    # the value, to a fixed number of decimals matching grid's precision (2 dp for grid=0.05):
+    bx = round(round(x/grid)*grid, 2)
+    by = round(round(y/grid)*grid, 2)
+    RETURN f"{bx}_{by}:{tier}"
 ```
 
 **1 — `backend/app/schemas/admin.py`** — two changes, in this order:
@@ -403,12 +410,17 @@ The read-only per-question list preview, additions:
 typeLabel += { click_region: "Click the Region", numeric_estimate: "Numeric Estimate" }
 ```
 
+`frontend/host/src/pages/game/GameOverPage.tsx` — `chooseWidth` and `buildBuckets` (used below by
+`ResultsPage.tsx`) are currently plain, unexported module-level functions — only
+`GameOverPage` itself has `export default`. Add `export` to both so they're importable from
+another file; this is a prerequisite for the `ResultsPage.tsx` change below, not just a `GameOverPage.tsx`-internal edit.
+
 `frontend/host/src/pages/game/ResultsPage.tsx` — currently branches between a word cloud (for
 `fill_in_the_blank`) and a bar chart (`buildBars`, for everything else). Add two more branches
 before that fallback:
 ```
 IF type == "numeric_estimate":
-  render a histogram of submitted guesses with the correct value marked — reuse
+  render a histogram of submitted guesses with the correct value marked — reuse the now-exported
   chooseWidth/buildBuckets from GameOverPage.tsx (already-generic bucketing built for its
   score-distribution chart) instead of writing new bucketing logic.
 ELSE IF type == "click_region":
@@ -530,6 +542,17 @@ existing `"version": 1"`.
 - **Tolerance/radius calibration for both types is entirely on whoever authors the question**, with
   no guardrail beyond the structural validation in #1 (which checks shape, not whether the numbers
   make sense together). Worth a line of help text in the admin form; no code fix planned.
+- **Neither new type gets a submit-time shape/type guard on the raw player payload**, unlike
+  `multi_select`, which `on_submit_answer` (`websocket/gateway.py`) explicitly validates
+  (`selectedIndices` must be a list of in-bounds ints) before scoring. `calculate_score`'s new
+  branches (§3) only guard against *missing* values, not wrong-typed ones — `{"value": "abc"}` or
+  `{"x": "abc", "y": 3}` would raise inside `abs(...)` / the Euclidean-distance call.
+  `on_submit_answer` has no try/except, so that crashes the handler with no reply to the client.
+  This isn't a regression specific to the two new types — `multiple_choice` and
+  `fill_in_the_blank` have the same latent crash risk today on wrong-typed input, and only
+  `multi_select` is actually hardened — but worth an explicit decision: match `multi_select`'s
+  guard for these two as well, or knowingly inherit the looser existing precedent. No code fix
+  planned either way unless that decision is made.
 
 ## Verification
 
