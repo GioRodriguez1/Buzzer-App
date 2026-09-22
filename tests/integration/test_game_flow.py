@@ -20,7 +20,7 @@ import pytest
 
 from .conftest import create_guest_tokens, create_questions, create_room
 from .engine.orchestrator import run_game, run_game_with_timer_expiry
-from .engine.scoring import compute_expected_summary, compute_player_score
+from .engine.scoring import compute_expected_summary, compute_is_correct, compute_player_score
 from .scenarios import collect_all_scenarios
 from .scenarios.edge_cases import EdgeScenario
 
@@ -55,7 +55,7 @@ async def test_game_scenario(scenario, game_setup, base_url, admin_token, fast_m
     # ── Run the game ─────────────────────────────────────────────────────────
     timer_expiry = isinstance(scenario, EdgeScenario) and scenario.uses_timer_expiry
     if timer_expiry:
-        payloads = await run_game_with_timer_expiry(
+        payloads, results_payloads = await run_game_with_timer_expiry(
             base_url=base_url,
             host_token=admin_token,
             player_tokens=player_tokens,
@@ -64,7 +64,7 @@ async def test_game_scenario(scenario, game_setup, base_url, admin_token, fast_m
             timer_seconds=2,
         )
     else:
-        payloads = await run_game(
+        payloads, results_payloads = await run_game(
             base_url=base_url,
             host_token=admin_token,
             player_tokens=player_tokens,
@@ -80,6 +80,7 @@ async def test_game_scenario(scenario, game_setup, base_url, admin_token, fast_m
 
     for player_idx, payload in enumerate(payloads):
         _assert_player_outcome(scenario, player_idx, payload)
+        _assert_is_correct_matches(scenario, player_idx, results_payloads)
 
     # ── Verify relative ranking order across players ──────────────────────────
     if len(payloads) > 1:
@@ -166,6 +167,31 @@ def _assert_player_outcome(scenario, player_idx: int, payload: dict):
     )
 
 
+def _assert_is_correct_matches(scenario, player_idx: int, results_payloads: list[list[dict]]):
+    """
+    Verify the isCorrect field on the live RESULTS-phase payload (websocket/gateway.py's
+    question_results event) for every question. This is the isCorrect fix's own regression
+    test — a separate payload/code path from the game_over questionSummary checked above,
+    and the one place that would have caught the pre-existing multi_select mislabeling bug
+    this work also fixes.
+    """
+    label = f"Player {player_idx} in scenario '{scenario.name}'"
+    script = scenario.player_scripts[player_idx]
+    payloads = results_payloads[player_idx]
+    assert len(payloads) == len(scenario.questions), (
+        f"{label}: expected {len(scenario.questions)} question_results payloads, "
+        f"got {len(payloads)}"
+    )
+    for q_idx, (q_spec, payload) in enumerate(zip(scenario.questions, payloads)):
+        response = script.responses[q_idx]
+        expected = compute_is_correct(q_spec, response)
+        actual = payload.get("isCorrect")
+        assert actual == expected, (
+            f"{label}, Q{q_idx + 1} ({q_spec.type}/{q_spec.grading_type}): "
+            f"expected isCorrect={expected}, got {actual}"
+        )
+
+
 def _assert_answer_matches(label: str, submitted: dict, actual: dict):
     """Check the stored playerAnswer matches what the player submitted."""
     if "selectedIndex" in submitted:
@@ -182,6 +208,16 @@ def _assert_answer_matches(label: str, submitted: dict, actual: dict):
         assert actual.get("text") == submitted["text"], (
             f"{label}: stored text {actual.get('text')!r} "
             f"≠ submitted {submitted['text']!r}"
+        )
+    if "value" in submitted:
+        assert actual.get("value") == submitted["value"], (
+            f"{label}: stored value {actual.get('value')} "
+            f"≠ submitted {submitted['value']}"
+        )
+    if "x" in submitted:
+        assert actual.get("x") == submitted["x"] and actual.get("y") == submitted["y"], (
+            f"{label}: stored point ({actual.get('x')}, {actual.get('y')}) "
+            f"≠ submitted ({submitted['x']}, {submitted['y']})"
         )
 
 
@@ -244,4 +280,16 @@ def _assert_reveal_content(label: str, q_spec, actual_reveal: dict, expected_rev
         assert actual_reveal.get("editDistance") == expected_reveal.get("editDistance"), (
             f"{label}: editDistance {actual_reveal.get('editDistance')} "
             f"≠ expected {expected_reveal.get('editDistance')}"
+        )
+
+    if kind == "numeric_estimate":
+        assert actual_reveal.get("correctValue") == expected_reveal.get("correctValue"), (
+            f"{label}: correctValue {actual_reveal.get('correctValue')} "
+            f"≠ expected {expected_reveal.get('correctValue')}"
+        )
+
+    if kind == "click_region":
+        assert actual_reveal.get("target") == expected_reveal.get("target"), (
+            f"{label}: target {actual_reveal.get('target')} "
+            f"≠ expected {expected_reveal.get('target')}"
         )

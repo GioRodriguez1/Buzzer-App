@@ -514,16 +514,31 @@ No JSON bundle format change — both new types' `config`/`answer_data` are plai
 `export_game`/`import_game` (`backend/app/routers/admin.py`) round-trip whatever's there under the
 existing `"version": 1"`.
 
-### Sample games and tests (T5/T6)
+### Sample games and tests (T5/T6) — implemented
 
 - T6 requires every sample game to include at least one question of every supported type — that now
   means all **six** types, not just the two new ones, for any sample game created going forward.
-- Integration tests to add: scoring edge cases for both new types under both grading modes (tier
-  boundaries, malformed submissions); structural-validation rejection tests for malformed
-  `config`/`answer_data`; a test for the PUT-validation-symmetry fix; a test confirming
-  `PlayerResultsPayload.isCorrect` for `multi_select`, `click_region`, and `numeric_estimate` (the
-  `multi_select` case is a regression test for the pre-existing bug this work also fixes); an
-  end-to-end room play-through covering both new types.
+  Done: `sample_games/world_trivia_mixed.json`, all six types, validated against
+  `QuestionCreate` directly. Its `click_region` image is a `placehold.co` placeholder (confirmed
+  live) — swap for a real hosted image before running it with an actual class.
+- `tests/unit/test_question_validation.py` (new file): structural-validation rejection tests for
+  malformed `click_region`/`numeric_estimate` `config`/`answer_data`, tests that the widened
+  `type` pattern itself accepts both new strings, and PUT-validation-symmetry tests (including
+  the `multi_select` case, since the fix applies to all six types) — all against the real
+  FastAPI app with a mocked DB session, mirroring `test_auth.py`'s existing pattern. 16/16 pass.
+- `tests/integration/scenarios/all_question_types.py`: new `TIERED_TYPES` scenario covering
+  `numeric_estimate` and `click_region` under both grading modes (full/partial/miss/skip), plus a
+  `multi_select` question — the only scenario in this file to exercise `multi_select` at all,
+  needed to test the `isCorrect` regression case below.
+- `PlayerResultsPayload.isCorrect` regression test: `run_game` / `run_game_with_timer_expiry`
+  (`tests/integration/engine/orchestrator.py`) now also return each player's per-question
+  `question_results` payloads (previously awaited and discarded), and
+  `test_game_flow.py::_assert_is_correct_matches` checks `isCorrect` against a new
+  `compute_is_correct()` in `engine/scoring.py` for every question in every scenario — covering
+  `multi_select`, `click_region`, and `numeric_estimate` across `TIERED_TYPES` and every other
+  registered scenario.
+- Discovered along the way: `engine/scoring.py`'s `compute_question_score` and `_build_reveal`
+  had no `multi_select` branch at all before this work (see Known open risks) — added both.
 
 ### Known open risks — not yet resolved, worth a decision before or during implementation
 
@@ -542,17 +557,34 @@ existing `"version": 1"`.
 - **Tolerance/radius calibration for both types is entirely on whoever authors the question**, with
   no guardrail beyond the structural validation in #1 (which checks shape, not whether the numbers
   make sense together). Worth a line of help text in the admin form; no code fix planned.
-- **Neither new type gets a submit-time shape/type guard on the raw player payload**, unlike
-  `multi_select`, which `on_submit_answer` (`websocket/gateway.py`) explicitly validates
-  (`selectedIndices` must be a list of in-bounds ints) before scoring. `calculate_score`'s new
-  branches (§3) only guard against *missing* values, not wrong-typed ones — `{"value": "abc"}` or
-  `{"x": "abc", "y": 3}` would raise inside `abs(...)` / the Euclidean-distance call.
-  `on_submit_answer` has no try/except, so that crashes the handler with no reply to the client.
-  This isn't a regression specific to the two new types — `multiple_choice` and
-  `fill_in_the_blank` have the same latent crash risk today on wrong-typed input, and only
-  `multi_select` is actually hardened — but worth an explicit decision: match `multi_select`'s
-  guard for these two as well, or knowingly inherit the looser existing precedent. No code fix
-  planned either way unless that decision is made.
+- **Partially resolved during implementation:** `calculate_score`'s `numeric_estimate` and
+  `click_region` branches now guard against wrong-typed values too, not just missing ones
+  (`isinstance(value, (int, float))` / `isinstance(x, ...)`, falling through to `(0, false)`
+  rather than raising). That closes the internal-crash risk inside `calculate_score` itself.
+  Still genuinely open: neither type gets `multi_select`'s stronger treatment — an explicit
+  `on_submit_answer`-level rejection with a clear error message before scoring ever runs. No
+  code fix planned for that gap unless a decision is made to match `multi_select`'s guard.
+
+- **The test engine had zero `multi_select` coverage before this work** — `compute_question_score`
+  and `_build_reveal` in `tests/integration/engine/scoring.py` had no `multi_select` branch at
+  all, despite it being one of the four pre-existing types, so no scenario in
+  `all_question_types.py` ever exercised it. This surfaced only because the spec's own
+  `isCorrect` regression-test requirement needed a `multi_select` question to check it against;
+  both functions and `TIERED_TYPES` now cover it (see Sample games and tests, below).
+
+- **`run_game` / `run_game_with_timer_expiry` (`tests/integration/engine/orchestrator.py`) now
+  return `(game_over_payloads, question_results_payloads)` instead of just the former.** The
+  `isCorrect` field lives on the live RESULTS-phase `question_results` socket payload, not on
+  `game_over` — the orchestrator already waited for that event but discarded it, so there was no
+  way to assert against it without capturing it. Both existing call sites in `test_game_flow.py`
+  were updated to unpack the tuple.
+
+- **`ResultsPage.tsx`'s `numeric_estimate` histogram needed a domain-shift adapter, not a direct
+  reuse of `buildBuckets`.** `buildBuckets` assumes a 0-based integer range (built for score
+  distributions); a numeric-estimate domain usually isn't (e.g. a "what year" guess near 1969,
+  nowhere close to 0). `NumericHistogram` now shifts values by the domain's own minimum before
+  bucketing and shifts bucket labels back for display, reusing `buildBuckets`'s actual algorithm
+  rather than duplicating it — see the component for the exact adapter.
 
 ## Verification
 

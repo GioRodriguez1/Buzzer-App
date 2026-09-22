@@ -117,6 +117,73 @@ FITB_COMPLETENESS = QuestionSpec(
 )
 
 # ---------------------------------------------------------------------------
+# Reusable question specs — numeric_estimate and click_region
+# ---------------------------------------------------------------------------
+
+# numeric_estimate ACCURACY: full credit at distance 0, partial within 3, miss beyond.
+NUM_ACCURACY = QuestionSpec(
+    type="numeric_estimate",
+    grading_type="ACCURACY",
+    prompt="In what year did the Apollo 11 moon landing happen?",
+    config={"unit": ""},
+    answer_data={
+        "correctValue": 1969,
+        "fullCreditTolerance": 0,
+        "partialCreditTolerance": 3,
+        "partialCreditRatio": 0.5,
+    },
+    points_value=1000,
+)
+
+# numeric_estimate COMPLETENESS: any answer earns full points; no correct value to check.
+NUM_COMPLETENESS = QuestionSpec(
+    type="numeric_estimate",
+    grading_type="COMPLETENESS",
+    prompt="How many hours of sleep did you get last night?",
+    config={"unit": "hours"},
+    answer_data={},
+    points_value=1000,
+)
+
+# click_region ACCURACY: full credit within radius 0.03, partial within 0.08, miss beyond.
+CLICK_ACCURACY = QuestionSpec(
+    type="click_region",
+    grading_type="ACCURACY",
+    prompt="Click on Wisconsin.",
+    config={"imageUrl": "https://example.com/us-map.png"},
+    answer_data={
+        "target": {"x": 0.42, "y": 0.3},
+        "fullCreditRadius": 0.03,
+        "partialCreditRadius": 0.08,
+        "partialCreditRatio": 0.5,
+    },
+    points_value=1000,
+)
+
+# click_region COMPLETENESS: any tap earns full points; no target to check.
+CLICK_COMPLETENESS = QuestionSpec(
+    type="click_region",
+    grading_type="COMPLETENESS",
+    prompt="Click anywhere on the map that looks interesting to you.",
+    config={"imageUrl": "https://example.com/us-map.png"},
+    answer_data={},
+    points_value=1000,
+)
+
+# multi_select ACCURACY — included here (not above, with the other pre-existing types) because
+# this scenario is where isCorrect gets exercised for every non-trivially-scored type; no
+# existing scenario in this file used multi_select before, so isCorrect's pre-existing
+# mislabeling bug for this type had no regression coverage until this fix.
+MS_ACCURACY = QuestionSpec(
+    type="multi_select",
+    grading_type="ACCURACY",
+    prompt="Which of these are prime numbers? Select all that apply.",
+    config={"options": ["4", "7", "9", "11"]},
+    answer_data={"answer_points": [-1000, 1000, -1000, 1000]},
+    points_value=2000,
+)
+
+# ---------------------------------------------------------------------------
 # Player answer helpers
 # ---------------------------------------------------------------------------
 
@@ -132,6 +199,14 @@ def _correct(q: QuestionSpec) -> dict:
         return {"selectedValue": correct_val}
     if q.type == "fill_in_the_blank":
         return {"text": q.answer_data["acceptedAnswers"][0]}
+    if q.type == "numeric_estimate":
+        return {"value": q.answer_data["correctValue"]}
+    if q.type == "click_region":
+        target = q.answer_data["target"]
+        return {"x": target["x"], "y": target["y"]}
+    if q.type == "multi_select":
+        pts = q.answer_data["answer_points"]
+        return {"selectedIndices": [i for i, p in enumerate(pts) if p > 0]}
     raise NotImplementedError(f"No _correct helper for type {q.type!r}")
 
 
@@ -148,7 +223,38 @@ def _wrong(q: QuestionSpec) -> dict:
     if q.type == "fill_in_the_blank":
         # "xxxxxxxx" has high edit distance from any realistic answer
         return {"text": "xxxxxxxx"}
+    if q.type == "numeric_estimate":
+        # Comfortably beyond partialCreditTolerance → 0 points
+        tol = q.answer_data.get("partialCreditTolerance", 0)
+        return {"value": q.answer_data["correctValue"] + tol + 10}
+    if q.type == "click_region":
+        # Comfortably beyond partialCreditRadius → 0 points
+        target = q.answer_data["target"]
+        radius = q.answer_data.get("partialCreditRadius", 0)
+        return {"x": min(1.0, target["x"] + radius + 0.2), "y": target["y"]}
+    if q.type == "multi_select":
+        # Only negative-point options selected → score capped at 0, never correct
+        pts = q.answer_data["answer_points"]
+        wrong = [i for i, p in enumerate(pts) if p < 0]
+        return {"selectedIndices": wrong[:1]}
     raise NotImplementedError(f"No _wrong helper for type {q.type!r}")
+
+
+def _partial(q: QuestionSpec) -> dict:
+    """
+    Return a response landing strictly inside the partial-credit band — only meaningful for
+    click_region / numeric_estimate's tiered-distance scoring, which the other types don't have.
+    """
+    if q.type == "numeric_estimate":
+        full = q.answer_data.get("fullCreditTolerance", 0)
+        partial = q.answer_data.get("partialCreditTolerance", 0)
+        return {"value": q.answer_data["correctValue"] + (full + partial) / 2}
+    if q.type == "click_region":
+        target = q.answer_data["target"]
+        full = q.answer_data.get("fullCreditRadius", 0)
+        partial = q.answer_data.get("partialCreditRadius", 0)
+        return {"x": min(1.0, target["x"] + (full + partial) / 2), "y": target["y"]}
+    raise NotImplementedError(f"No _partial helper for type {q.type!r}")
 
 
 def _any(q: QuestionSpec) -> dict:
@@ -159,6 +265,10 @@ def _any(q: QuestionSpec) -> dict:
         return {"selectedValue": True}
     if q.type == "fill_in_the_blank":
         return {"text": "anything"}
+    if q.type == "numeric_estimate":
+        return {"value": 0}
+    if q.type == "click_region":
+        return {"x": 0.5, "y": 0.5}
     raise NotImplementedError(f"No _any helper for type {q.type!r}")
 
 
@@ -285,4 +395,49 @@ FITB_TYPES = GameScenario(
 )
 
 
-SCENARIOS: list[GameScenario] = [ALL_TYPES, SINGLE_PLAYER, FITB_TYPES]
+# ---------------------------------------------------------------------------
+# Scenario — numeric_estimate / click_region (tiered-distance scoring)
+# ---------------------------------------------------------------------------
+
+TIERED_TYPES = GameScenario(
+    name="tiered_distance_types",
+    description=(
+        "numeric_estimate and click_region under both grading modes, plus multi_select "
+        "(the only scenario in this file to exercise it, and the isCorrect regression case "
+        "for its pre-existing mislabeling bug). Four players: full credit, partial credit, "
+        "miss, and skip."
+    ),
+    questions=[NUM_ACCURACY, CLICK_ACCURACY, NUM_COMPLETENESS, CLICK_COMPLETENESS, MS_ACCURACY],
+    player_scripts=[
+        # Player 0 — full credit on every ACCURACY question
+        PlayerScript(responses=[
+            _correct(NUM_ACCURACY),
+            _correct(CLICK_ACCURACY),
+            _any(NUM_COMPLETENESS),
+            _any(CLICK_COMPLETENESS),
+            _correct(MS_ACCURACY),
+        ]),
+        # Player 1 — partial credit on the two tiered-distance questions; multi_select has no
+        # partial-credit concept, so this player just answers it correctly too.
+        PlayerScript(responses=[
+            _partial(NUM_ACCURACY),
+            _partial(CLICK_ACCURACY),
+            _any(NUM_COMPLETENESS),
+            _any(CLICK_COMPLETENESS),
+            _correct(MS_ACCURACY),
+        ]),
+        # Player 2 — miss on every ACCURACY question (COMPLETENESS still earns full points)
+        PlayerScript(responses=[
+            _wrong(NUM_ACCURACY),
+            _wrong(CLICK_ACCURACY),
+            _any(NUM_COMPLETENESS),
+            _any(CLICK_COMPLETENESS),
+            _wrong(MS_ACCURACY),
+        ]),
+        # Player 3 — skips everything
+        PlayerScript(responses=[None, None, None, None, None]),
+    ],
+)
+
+
+SCENARIOS: list[GameScenario] = [ALL_TYPES, SINGLE_PLAYER, FITB_TYPES, TIERED_TYPES]

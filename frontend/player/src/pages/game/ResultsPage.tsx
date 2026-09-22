@@ -4,6 +4,7 @@ function describeAnswer(
   lastAnswerData: Record<string, unknown> | null,
   type: string,
   options: string[] | undefined,
+  unit: string | undefined,
 ): string | null {
   if (!lastAnswerData) return null;
   if (type === 'multiple_choice') {
@@ -18,7 +19,28 @@ function describeAnswer(
   if (type === 'fill_in_the_blank') {
     return typeof lastAnswerData.text === 'string' ? lastAnswerData.text : null;
   }
+  if (type === 'numeric_estimate') {
+    return typeof lastAnswerData.value === 'number'
+      ? `${lastAnswerData.value}${unit ? ` ${unit}` : ''}`
+      : null;
+  }
+  if (type === 'click_region') {
+    const x = lastAnswerData.x;
+    const y = lastAnswerData.y;
+    return typeof x === 'number' && typeof y === 'number'
+      ? `tapped near (${x.toFixed(2)}, ${y.toFixed(2)})`
+      : null;
+  }
   return null;
+}
+
+type Outcome = 'recorded' | 'correct' | 'close' | 'incorrect';
+
+function outcome(isCorrect: boolean, yourPoints: number, isCompleteness: boolean): Outcome {
+  if (isCompleteness) return 'recorded';
+  if (isCorrect) return 'correct';
+  if (yourPoints > 0) return 'close';
+  return 'incorrect';
 }
 
 export default function ResultsPage() {
@@ -32,15 +54,16 @@ export default function ResultsPage() {
     );
   }
 
-  const { answerReveal, yourPoints, yourScore, yourRank, playerCount } = questionResults;
+  const { answerReveal, yourPoints, isCorrect, yourScore, yourRank, playerCount } = questionResults;
   const answeredLabel = describeAnswer(
     lastAnswerData,
     currentQuestion?.type ?? '',
     currentQuestion?.config.options,
+    currentQuestion?.config.unit,
   );
   const isCompleteness = answerReveal.type === 'completeness';
   const isFitb = answerReveal.type === 'fill_in_the_blank';
-  const isCorrect = !isCompleteness && yourPoints > 0;
+  const result = outcome(isCorrect, yourPoints, isCompleteness);
 
   const fitbAccepted: string[] =
     isFitb && 'acceptedAnswers' in answerReveal ? answerReveal.acceptedAnswers : [];
@@ -48,11 +71,13 @@ export default function ResultsPage() {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center p-6 gap-5 text-center">
 
-      {/* Correct / Wrong / Recorded */}
-      {isCompleteness ? (
+      {/* Correct / Close / Wrong / Recorded */}
+      {result === 'recorded' ? (
         <p className="text-indigo-400 text-4xl font-black">Answer recorded!</p>
-      ) : isCorrect ? (
+      ) : result === 'correct' ? (
         <p className="text-green-400 text-4xl font-black">Correct!</p>
+      ) : result === 'close' ? (
+        <p className="text-amber-400 text-4xl font-black">Close!</p>
       ) : (
         <p className="text-red-400 text-4xl font-black">Incorrect</p>
       )}

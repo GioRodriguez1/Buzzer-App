@@ -12,7 +12,7 @@ interface Bucket {
   rangeEnd: number;
 }
 
-function chooseWidth(ceiling: number): number {
+export function chooseWidth(ceiling: number): number {
   const N = ceiling + 1;
   let bestW = 1;
   let bestDiff = Infinity;
@@ -29,7 +29,7 @@ function chooseWidth(ceiling: number): number {
   return bestW;
 }
 
-function buildBuckets(scores: number[], maxPossibleScore: number): Bucket[] {
+export function buildBuckets(scores: number[], maxPossibleScore: number): Bucket[] {
   const ceiling = Math.max(maxPossibleScore, 1);
   const width = chooseWidth(ceiling);
   const numBuckets = Math.ceil((ceiling + 1) / width);
@@ -84,6 +84,8 @@ function QuestionCard({ item, index }: { item: HostQuestionSummaryItem; index: n
     true_false: 'True / False',
     fill_in_the_blank: 'Fill in the Blank',
     multi_select: 'Multi-Select',
+    click_region: 'Click the Region',
+    numeric_estimate: 'Numeric Estimate',
   };
 
   const answeredPct = totalPlayers > 0 ? Math.round((totalAnswered / totalPlayers) * 100) : 0;
@@ -192,6 +194,69 @@ function QuestionCard({ item, index }: { item: HostQuestionSummaryItem; index: n
               </p>
             )}
           </div>
+        )}
+
+        {type === 'numeric_estimate' && (() => {
+          let sum = 0;
+          let count = 0;
+          for (const [k, c] of Object.entries(answerDistribution)) {
+            sum += Number(k) * c;
+            count += c;
+          }
+          // Under COMPLETENESS, reveal.type is 'completeness' (no target value) — still show
+          // the average guess, just without a "Correct:" line to compare it against.
+          return (
+            <p className="text-slate-400 text-sm">
+              {reveal.type === 'numeric_estimate' && (
+                <>Correct: <span className="text-green-300 font-semibold">{reveal.correctValue}</span></>
+              )}
+              {count > 0 && (
+                <span className="ml-2 text-slate-500">
+                  · average guess: {(sum / count).toFixed(1)}
+                </span>
+              )}
+            </p>
+          );
+        })()}
+
+        {type === 'click_region' && gradingType === 'ACCURACY' && (() => {
+          const tierCounts: Record<'full' | 'partial' | 'miss', number> = {
+            full: 0,
+            partial: 0,
+            miss: 0,
+          };
+          for (const [key, c] of Object.entries(answerDistribution)) {
+            const tier = (key.split(':')[1] ?? 'miss') as 'full' | 'partial' | 'miss';
+            tierCounts[tier] = (tierCounts[tier] ?? 0) + c;
+          }
+          const rows: { key: 'full' | 'partial' | 'miss'; label: string; colorClass: string }[] = [
+            { key: 'full', label: 'Full credit', colorClass: 'bg-green-500' },
+            { key: 'partial', label: 'Partial credit', colorClass: 'bg-amber-600' },
+            { key: 'miss', label: 'Miss', colorClass: 'bg-slate-600' },
+          ];
+          return (
+            <div className="space-y-2">
+              {rows.map(({ key, label, colorClass }) => (
+                <div key={key} className="space-y-0.5">
+                  <div className="flex items-center gap-2 text-xs text-slate-400">
+                    <span className={key === 'full' ? 'text-green-300' : ''}>{label}</span>
+                  </div>
+                  <AnswerBar
+                    label={label[0]}
+                    count={tierCounts[key]}
+                    total={totalPlayers}
+                    correct={key === 'full'}
+                    colorClass={colorClass}
+                  />
+                </div>
+              ))}
+            </div>
+          );
+        })()}
+        {/* COMPLETENESS: no target to score against, so the full/partial/miss breakdown above
+            doesn't apply — just report how many taps came in. */}
+        {type === 'click_region' && gradingType === 'COMPLETENESS' && (
+          <p className="text-slate-400 text-sm">{totalAnswered} taps recorded</p>
         )}
       </div>
 

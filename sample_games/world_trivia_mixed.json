@@ -1,0 +1,91 @@
+{
+  "format": "buzzer/game",
+  "version": 1,
+  "game": {
+    "title": "World Trivia Mixed",
+    "description": "A short geography and trivia quiz exercising all six question types, including the two newest: click_region and numeric_estimate.",
+    "max_players": 150
+  },
+  "questions": [
+    {
+      "type": "multiple_choice",
+      "grading_type": "ACCURACY",
+      "prompt": "What is the capital of France?",
+      "config": {
+        "options": ["Paris", "London", "Berlin", "Madrid"]
+      },
+      "answer_data": {
+        "answer_points": [1.0, 0.0, 0.0, 0.0]
+      },
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "true_false",
+      "grading_type": "ACCURACY",
+      "prompt": "Australia is both a country and a continent.",
+      "config": {},
+      "answer_data": {
+        "answer_points": { "true": 1.0, "false": 0.0 }
+      },
+      "time_limit_seconds": 10,
+      "points_value": 1.0
+    },
+    {
+      "type": "fill_in_the_blank",
+      "grading_type": "ACCURACY",
+      "prompt": "What is the largest ocean on Earth?",
+      "config": { "maxLength": 30 },
+      "answer_data": {
+        "acceptedAnswers": ["Pacific", "the Pacific", "Pacific Ocean"],
+        "answerPoints": [1.0, 1.0, 1.0],
+        "editDistance": 1
+      },
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "multi_select",
+      "grading_type": "ACCURACY",
+      "prompt": "Which of these countries are landlocked? Select all that apply.",
+      "config": {
+        "options": ["Switzerland", "Nepal", "Portugal", "Bolivia", "Japan"]
+      },
+      "answer_data": {
+        "answer_points": [1.0, 1.0, -1.0, 1.0, -1.0]
+      },
+      "time_limit_seconds": 25,
+      "points_value": 3.0
+    },
+    {
+      "type": "numeric_estimate",
+      "grading_type": "ACCURACY",
+      "prompt": "In what year did the Berlin Wall fall?",
+      "config": { "unit": "" },
+      "answer_data": {
+        "correctValue": 1989,
+        "fullCreditTolerance": 0,
+        "partialCreditTolerance": 2,
+        "partialCreditRatio": 0.5
+      },
+      "time_limit_seconds": 20,
+      "points_value": 2.0
+    },
+    {
+      "type": "click_region",
+      "grading_type": "ACCURACY",
+      "prompt": "Tap the center of the map. (Placeholder image — swap imageUrl for a real map before running with a class.)",
+      "config": {
+        "imageUrl": "https://placehold.co/800x600/e2e8f0/1e293b?text=World+Map"
+      },
+      "answer_data": {
+        "target": { "x": 0.5, "y": 0.5 },
+        "fullCreditRadius": 0.1,
+        "partialCreditRadius": 0.25,
+        "partialCreditRatio": 0.5
+      },
+      "time_limit_seconds": 20,
+      "points_value": 2.0
+    }
+  ]
+}

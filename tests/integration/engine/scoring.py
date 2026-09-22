@@ -7,6 +7,7 @@ or grading method is added to the backend.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 
@@ -17,7 +18,8 @@ from dataclasses import dataclass, field
 @dataclass
 class QuestionSpec:
     """Declarative description of one question — mirrors the DB Question model."""
-    type: str           # 'multiple_choice' | 'true_false' | 'fill_in_the_blank'
+    type: str           # 'multiple_choice' | 'true_false' | 'fill_in_the_blank' |
+                         # 'multi_select' | 'click_region' | 'numeric_estimate'
     grading_type: str   # 'ACCURACY' | 'COMPLETENESS'
     prompt: str
     config: dict        # e.g. {"options": ["A", "B", "C"]}
@@ -87,6 +89,20 @@ def _levenshtein(a: str, b: str) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Tiered-distance scoring — mirrors backend game_service.score_by_distance()
+# ---------------------------------------------------------------------------
+
+def _score_by_distance(
+    distance: float, full_band: float, partial_band: float, ratio: float, max_points: float
+) -> float:
+    if distance <= full_band:
+        return max_points
+    if distance <= partial_band:
+        return max_points * ratio
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Scoring functions — must stay in sync with backend calculate_score()
 # ---------------------------------------------------------------------------
 
@@ -129,8 +145,112 @@ def compute_question_score(q: QuestionSpec, response: dict | None) -> int:
             return q.points_value
         return 0
 
+    if q.type == "multi_select":
+        selected = response.get("selectedIndices")
+        if not isinstance(selected, list):
+            return 0
+        pts_list: list[int] = q.answer_data.get("answer_points", [])
+        raw = sum(
+            pts_list[i] for i in selected if isinstance(i, int) and 0 <= i < len(pts_list)
+        )
+        return max(0.0, raw)
+
+    if q.type == "numeric_estimate":
+        value = response.get("value")
+        if value is None:
+            return 0
+        distance = abs(value - q.answer_data.get("correctValue", 0))
+        return _score_by_distance(
+            distance,
+            q.answer_data.get("fullCreditTolerance", 0),
+            q.answer_data.get("partialCreditTolerance", 0),
+            q.answer_data.get("partialCreditRatio", 0),
+            q.points_value,
+        )
+
+    if q.type == "click_region":
+        x, y = response.get("x"), response.get("y")
+        if x is None or y is None:
+            return 0
+        target = q.answer_data.get("target", {})
+        distance = math.dist((x, y), (target.get("x", 0), target.get("y", 0)))
+        return _score_by_distance(
+            distance,
+            q.answer_data.get("fullCreditRadius", 0),
+            q.answer_data.get("partialCreditRadius", 0),
+            q.answer_data.get("partialCreditRatio", 0),
+            q.points_value,
+        )
+
     # Unknown question type — extend here when new types are added
     return 0
+
+
+def compute_is_correct(q: QuestionSpec, response: dict | None) -> bool:
+    """
+    Mirrors backend game_service.calculate_score()'s is_correct logic exactly. Used to check
+    the isCorrect field on the live RESULTS-phase payload (websocket/gateway.py's
+    question_results event) — a separate payload/code path from compute_question_score's
+    points, which feeds the game_over questionSummary instead.
+    """
+    if response is None:
+        return False
+
+    if q.grading_type == "COMPLETENESS":
+        return True  # any answer is "correct" under COMPLETENESS
+
+    if q.type == "multiple_choice":
+        selected = response.get("selectedIndex")
+        if selected is None:
+            return False
+        pts_list: list[int] = q.answer_data.get("answer_points", [])
+        if not (0 <= selected < len(pts_list)):
+            return False
+        return pts_list[selected] == q.points_value
+
+    if q.type == "true_false":
+        selected = response.get("selectedValue")
+        if selected is None:
+            return False
+        pts_map: dict = q.answer_data.get("answer_points", {})
+        key = "true" if selected else "false"
+        return pts_map.get(key, 0) == q.points_value
+
+    if q.type == "fill_in_the_blank":
+        text = _normalize_fitb(response.get("text") or "")
+        if not text:
+            return False
+        accepted = [_normalize_fitb(a) for a in q.answer_data.get("acceptedAnswers", [])]
+        max_dist = int(q.answer_data.get("editDistance", 0))
+        return any(_levenshtein(text, a) <= max_dist for a in accepted)
+
+    if q.type == "multi_select":
+        selected = response.get("selectedIndices")
+        if not isinstance(selected, list):
+            return False
+        pts_list = q.answer_data.get("answer_points", [])
+        raw = sum(
+            pts_list[i] for i in selected if isinstance(i, int) and 0 <= i < len(pts_list)
+        )
+        score = max(0.0, raw)
+        return score >= q.points_value and q.points_value > 0
+
+    if q.type == "numeric_estimate":
+        value = response.get("value")
+        if value is None:
+            return False
+        distance = abs(value - q.answer_data.get("correctValue", 0))
+        return distance <= q.answer_data.get("fullCreditTolerance", 0)
+
+    if q.type == "click_region":
+        x, y = response.get("x"), response.get("y")
+        if x is None or y is None:
+            return False
+        target = q.answer_data.get("target", {})
+        distance = math.dist((x, y), (target.get("x", 0), target.get("y", 0)))
+        return distance <= q.answer_data.get("fullCreditRadius", 0)
+
+    return False
 
 
 def compute_player_score(scenario: GameScenario, player_idx: int) -> int:
@@ -179,5 +299,24 @@ def _build_reveal(q: QuestionSpec) -> dict:
             "type": "fill_in_the_blank",
             "acceptedAnswers": q.answer_data.get("acceptedAnswers", []),
             "editDistance": q.answer_data.get("editDistance", 0),
+        }
+    if q.type == "multi_select":
+        return {
+            "type": "multi_select",
+            "answerPoints": q.answer_data.get("answer_points", []),
+        }
+    if q.type == "numeric_estimate":
+        return {
+            "type": "numeric_estimate",
+            "correctValue": q.answer_data.get("correctValue"),
+            "fullCreditTolerance": q.answer_data.get("fullCreditTolerance"),
+            "partialCreditTolerance": q.answer_data.get("partialCreditTolerance"),
+        }
+    if q.type == "click_region":
+        return {
+            "type": "click_region",
+            "target": q.answer_data.get("target"),
+            "fullCreditRadius": q.answer_data.get("fullCreditRadius"),
+            "partialCreditRadius": q.answer_data.get("partialCreditRadius"),
         }
     return {}

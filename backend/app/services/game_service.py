@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import secrets
 import uuid
 from datetime import datetime, timezone
@@ -291,6 +292,41 @@ async def authorise_player(db: AsyncSession, user: User, session: GameSession) -
 # ---------------------------------------------------------------------------
 
 
+def score_by_distance(
+    distance: float, full_band: float, partial_band: float, ratio: float, max_points: float
+) -> ScoreResult:
+    """
+    Shared tiered-distance scoring for click_region and numeric_estimate: full credit within
+    full_band, partial credit (max_points * ratio) within partial_band, zero beyond it.
+    """
+    if distance <= full_band:
+        return ScoreResult(points_awarded=max_points, is_correct=True)
+    if distance <= partial_band:
+        return ScoreResult(points_awarded=max_points * ratio, is_correct=False)
+    return ScoreResult(points_awarded=0, is_correct=False)
+
+
+def credit_tier(distance: float, full_band: float, partial_band: float) -> str:
+    """Same tiering as score_by_distance, as a label instead of points — used for bucketing."""
+    if distance <= full_band:
+        return "full"
+    if distance <= partial_band:
+        return "partial"
+    return "miss"
+
+
+def bucket_click_region(x: float, y: float, tier: str, grid: float = 0.05) -> str:
+    """
+    Coarse grid-cell key for a click_region tap, for the answer-distribution heatmap. Rounds to a
+    fixed number of decimals (not just to the nearest grid step) before formatting — grid steps
+    like 0.05 don't have exact binary float representations, so round(x/grid)*grid alone can
+    stringify as e.g. 0.30000000000000004 and split one intended bucket across several keys.
+    """
+    bx = round(round(x / grid) * grid, 2)
+    by = round(round(y / grid) * grid, 2)
+    return f"{bx}_{by}:{tier}"
+
+
 def calculate_score(question: Question, answer_data: dict) -> ScoreResult:
     """
     Calculate points for a player's answer.
@@ -365,6 +401,35 @@ def calculate_score(question: Question, answer_data: dict) -> ScoreResult:
             is_correct=(score >= question.points_value and question.points_value > 0),
         )
 
+    if question.type == "numeric_estimate":
+        rules = question.answer_data
+        value = answer_data.get("value")
+        if not isinstance(value, (int, float)):
+            return ScoreResult(points_awarded=0, is_correct=False)
+        distance = abs(value - rules.get("correctValue", 0))
+        return score_by_distance(
+            distance,
+            rules.get("fullCreditTolerance", 0),
+            rules.get("partialCreditTolerance", 0),
+            rules.get("partialCreditRatio", 0),
+            question.points_value,
+        )
+
+    if question.type == "click_region":
+        rules = question.answer_data
+        x, y = answer_data.get("x"), answer_data.get("y")
+        if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
+            return ScoreResult(points_awarded=0, is_correct=False)
+        target = rules.get("target", {})
+        distance = math.dist((x, y), (target.get("x", 0), target.get("y", 0)))
+        return score_by_distance(
+            distance,
+            rules.get("fullCreditRadius", 0),
+            rules.get("partialCreditRadius", 0),
+            rules.get("partialCreditRatio", 0),
+            question.points_value,
+        )
+
     return ScoreResult(points_awarded=0, is_correct=False)
 
 
@@ -422,6 +487,27 @@ async def record_answer(
                     await state.increment_answer_dist(
                         redis, session_id, question.id, str(idx)
                     )
+    elif question.type == "numeric_estimate":
+        value = answer_data.get("value")
+        if isinstance(value, (int, float)):
+            dist_key = str(value)
+    elif question.type == "click_region":
+        x, y = answer_data.get("x"), answer_data.get("y")
+        if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+            if question.grading_type == "ACCURACY":
+                rules = question.answer_data
+                target = rules.get("target", {})
+                distance = math.dist((x, y), (target.get("x", 0), target.get("y", 0)))
+                tier = credit_tier(
+                    distance,
+                    rules.get("fullCreditRadius", 0),
+                    rules.get("partialCreditRadius", 0),
+                )
+            else:
+                # COMPLETENESS: no target to score against — every tap is equally "correct",
+                # so don't compute a tier that would default to "miss" via zeroed-out radii.
+                tier = "any"
+            dist_key = bucket_click_region(x, y, tier)
     if dist_key is not None:
         await state.increment_answer_dist(redis, session_id, question.id, dist_key)
 
@@ -509,6 +595,20 @@ async def get_player_question_summary(
             reveal = {
                 "type": "multi_select",
                 "answerPoints": q_ans.get("answer_points", []),
+            }
+        elif q_type == "numeric_estimate":
+            reveal = {
+                "type": "numeric_estimate",
+                "correctValue": q_ans.get("correctValue"),
+                "fullCreditTolerance": q_ans.get("fullCreditTolerance"),
+                "partialCreditTolerance": q_ans.get("partialCreditTolerance"),
+            }
+        elif q_type == "click_region":
+            reveal = {
+                "type": "click_region",
+                "target": q_ans.get("target"),
+                "fullCreditRadius": q_ans.get("fullCreditRadius"),
+                "partialCreditRadius": q_ans.get("partialCreditRadius"),
             }
         else:
             reveal = {}
@@ -624,6 +724,20 @@ async def get_host_question_summary(
                 "type": "multi_select",
                 "answerPoints": q_ans.get("answer_points", []),
             }
+        elif q_type == "numeric_estimate":
+            reveal = {
+                "type": "numeric_estimate",
+                "correctValue": q_ans.get("correctValue"),
+                "fullCreditTolerance": q_ans.get("fullCreditTolerance"),
+                "partialCreditTolerance": q_ans.get("partialCreditTolerance"),
+            }
+        elif q_type == "click_region":
+            reveal = {
+                "type": "click_region",
+                "target": q_ans.get("target"),
+                "fullCreditRadius": q_ans.get("fullCreditRadius"),
+                "partialCreditRadius": q_ans.get("partialCreditRadius"),
+            }
         else:
             reveal = {}
 
@@ -655,6 +769,30 @@ async def get_host_question_summary(
                             if isinstance(idx, int):
                                 k = str(idx)
                                 dist[k] = dist.get(k, 0) + 1
+                elif q_type == "numeric_estimate":
+                    value = ans.get("value")
+                    if isinstance(value, (int, float)):
+                        k = str(value)
+                        dist[k] = dist.get(k, 0) + 1
+                elif q_type == "click_region":
+                    x, y = ans.get("x"), ans.get("y")
+                    if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+                        if grading_type == "ACCURACY":
+                            target = q_ans.get("target", {})
+                            distance = math.dist(
+                                (x, y), (target.get("x", 0), target.get("y", 0))
+                            )
+                            tier = credit_tier(
+                                distance,
+                                q_ans.get("fullCreditRadius", 0),
+                                q_ans.get("partialCreditRadius", 0),
+                            )
+                        else:
+                            # COMPLETENESS: no target to score against — see the matching
+                            # comment in record_answer for why this can't default to 0/0 radii.
+                            tier = "any"
+                        k = bucket_click_region(x, y, tier)
+                        dist[k] = dist.get(k, 0) + 1
             if s["is_correct"]:
                 correct_count += 1
             if s["answer_time_ms"] is not None:

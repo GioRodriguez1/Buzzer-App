@@ -1,4 +1,4 @@
-import { useRef, useState, useCallback } from 'react';
+import { useRef, useState, useCallback, useEffect } from 'react';
 import { useGame } from './GameLayout';
 import { TimerBar } from '../../components/ui/TimerBar';
 
@@ -17,12 +17,90 @@ function optionLabel(i: number): string {
   return String.fromCharCode(65 + i); // A, B, C, … Z
 }
 
+// A canvas whose own pixel buffer is sized to the loaded image's aspect ratio, so the canvas's
+// rendered CSS box is always exactly the rendered image's bounds. That sidesteps the letterboxing
+// problem entirely (e.g. object-fit: contain leaving empty bars when the box's aspect ratio
+// doesn't match the image's) — there's no separate "canvas bounds" vs. "rendered image bounds"
+// to reconcile when a tap comes in, because by construction they're the same box.
+function ClickRegionCapture({
+  imageUrl,
+  tapPoint,
+  disabled,
+  onTap,
+}: {
+  imageUrl: string;
+  tapPoint: { x: number; y: number } | null;
+  disabled: boolean;
+  onTap: (x: number, y: number) => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setLoaded(false);
+    setFailed(false);
+    const img = new Image();
+    img.onload = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const REFERENCE_WIDTH = 800;
+      canvas.width = REFERENCE_WIDTH;
+      canvas.height = Math.round(REFERENCE_WIDTH * (img.naturalHeight / img.naturalWidth));
+      canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+      setLoaded(true);
+    };
+    img.onerror = () => setFailed(true);
+    img.src = imageUrl;
+  }, [imageUrl]);
+
+  function handlePointerUp(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (disabled || !loaded) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
+    onTap(x, y);
+  }
+
+  if (failed) {
+    return (
+      <div className="w-full max-w-md mx-auto rounded-xl border-2 border-red-800 bg-red-950/40 p-6 text-center">
+        <p className="text-red-300 text-sm font-semibold">Couldn't load the question image.</p>
+        <p className="text-red-400/80 text-xs mt-1">Let the host know — this question can't be answered right now.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative w-full max-w-md mx-auto">
+      <canvas
+        ref={canvasRef}
+        onPointerUp={handlePointerUp}
+        style={{ touchAction: 'none' }}
+        className={`w-full rounded-xl border-2 border-slate-600 ${disabled || !loaded ? '' : 'cursor-crosshair'}`}
+      />
+      {!loaded && (
+        <div className="absolute inset-0 flex items-center justify-center bg-slate-800/60 rounded-xl">
+          <p className="text-slate-400 text-sm">Loading image…</p>
+        </div>
+      )}
+      {loaded && tapPoint && (
+        <div
+          className="absolute w-5 h-5 -ml-2.5 -mt-2.5 rounded-full bg-red-500 border-2 border-white pointer-events-none"
+          style={{ left: `${tapPoint.x * 100}%`, top: `${tapPoint.y * 100}%` }}
+        />
+      )}
+    </div>
+  );
+}
+
 export default function QuestionPage() {
   const { currentQuestion, questionLocked, emitAnswer } = useGame();
   const startTimeRef = useRef(Date.now());
   const [submitted, setSubmitted] = useState(false);
   const [inputValue, setInputValue] = useState('');
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+  const [tapPoint, setTapPoint] = useState<{ x: number; y: number } | null>(null);
 
   const toggleIndex = useCallback((i: number) => {
     if (submitted || questionLocked) return;
@@ -204,6 +282,103 @@ export default function QuestionPage() {
         )}
         {submitted && <p className="text-center text-slate-400 text-sm mt-4">Answer submitted — waiting for results…</p>}
         {!submitted && questionLocked && lockedMsg}
+      </div>
+    );
+  }
+
+  if (currentQuestion.type === 'numeric_estimate') {
+    const unit = currentQuestion.config.unit;
+    return (
+      <div className="min-h-screen flex flex-col justify-center p-4 gap-5">
+        {questionLabel}
+        <TimerBar key={currentQuestion.questionId} totalSeconds={currentQuestion.timeLimitSeconds} paused={questionLocked} />
+
+        {submitted ? (
+          <div className="flex flex-col items-center gap-3">
+            <div className="text-5xl">🔒</div>
+            <p className="text-slate-100 text-xl font-bold">Answer locked in!</p>
+            <p className="text-slate-400 text-base italic">
+              {inputValue}{unit ? ` ${unit}` : ''}
+            </p>
+            <p className="text-slate-500 text-sm mt-2">Waiting for results…</p>
+          </div>
+        ) : questionLocked ? (
+          <div className="flex flex-col items-center gap-3 mt-4">
+            {lockedMsg}
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const value = Number(inputValue);
+              if (inputValue.trim() && !Number.isNaN(value)) submit({ value });
+            }}
+            className="flex flex-col gap-4"
+          >
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                inputMode="decimal"
+                value={inputValue}
+                onChange={(e) => setInputValue(e.target.value)}
+                placeholder="Your estimate…"
+                autoFocus
+                className="w-full rounded-xl px-4 py-4 text-slate-900 text-xl bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              {unit && <span className="text-slate-300 text-lg font-semibold shrink-0">{unit}</span>}
+            </div>
+            <button
+              type="submit"
+              disabled={!inputValue.trim() || Number.isNaN(Number(inputValue))}
+              className="w-full rounded-2xl py-5 text-white font-black text-2xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Submit
+            </button>
+          </form>
+        )}
+      </div>
+    );
+  }
+
+  if (currentQuestion.type === 'click_region') {
+    const imageUrl = currentQuestion.config.imageUrl;
+    return (
+      <div className="min-h-screen flex flex-col justify-center p-4 gap-5">
+        {questionLabel}
+        <TimerBar key={currentQuestion.questionId} totalSeconds={currentQuestion.timeLimitSeconds} paused={questionLocked} />
+
+        {submitted ? (
+          <div className="flex flex-col items-center gap-3">
+            <div className="text-5xl">🔒</div>
+            <p className="text-slate-100 text-xl font-bold">Answer locked in!</p>
+            <p className="text-slate-500 text-sm mt-2">Waiting for results…</p>
+          </div>
+        ) : questionLocked ? (
+          <div className="flex flex-col items-center gap-3 mt-4">
+            {lockedMsg}
+          </div>
+        ) : imageUrl ? (
+          <div className="flex flex-col gap-4">
+            <ClickRegionCapture
+              imageUrl={imageUrl}
+              tapPoint={tapPoint}
+              disabled={submitted || questionLocked}
+              onTap={(x, y) => setTapPoint({ x, y })}
+            />
+            <p className="text-center text-slate-400 text-sm">
+              {tapPoint ? 'Tap again to reposition' : 'Tap the image to place your guess'}
+            </p>
+            <button
+              disabled={!tapPoint}
+              onClick={() => tapPoint && submit({ x: tapPoint.x, y: tapPoint.y })}
+              className="w-full rounded-2xl py-5 text-white font-black text-2xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Submit
+            </button>
+          </div>
+        ) : (
+          <p className="text-center text-slate-400 text-sm">No image configured for this question.</p>
+        )}
       </div>
     );
   }
