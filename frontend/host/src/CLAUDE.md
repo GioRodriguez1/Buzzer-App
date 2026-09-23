@@ -32,7 +32,7 @@ Subdirectories (each has its own `CLAUDE.md` with per-file detail):
 TypeScript-only definitions for the data the host exchanges with the server over socket.io. No runtime code.
 
 - **Event payloads:** `SyncStatePayload` (status `LOBBY | IN_PROGRESS | COMPLETED | ABANDONED`, player list and count, optional `questionPhase`, `currentQuestion`, `questionLocked`, `timerRemainingSeconds`), `PlayerJoinedPayload`, `PlayerLeftPayload`, `QuestionPayload`, `AnswerStatusPayload`, `AnswerPhaseEndedPayload`, `HostResultsPayload`, `HostGameOverPayload`.
-- **Supporting types:** `PlayerInfo`, `AnswerReveal` (discriminated union on `type`: `multiple_choice`, `true_false`, `fill_in_the_blank`, `completeness`, `multi_select`, plus a final `Record<string, never>` empty-object member), `HostQuestionSummaryItem`, `LeaderboardEntry`.
+- **Supporting types:** `PlayerInfo`, `AnswerReveal` (discriminated union on `type`: `multiple_choice`, `true_false`, `fill_in_the_blank`, `completeness`, `multi_select`, and, as of T7, `numeric_estimate` and `click_region`, plus a final `Record<string, never>` empty-object member), `HostQuestionSummaryItem`, `LeaderboardEntry`.
 - **`HostPhase`:** `'lobby' | 'question' | 'results' | 'gameover'`, which is the `phase` value kept in `GameLayout`.
 - A comment on `QuestionPayload.startedAt` says it is "only present in sync_state reconnect payloads"; `QuestionPage` uses it to compute the remaining time.
 
