@@ -31,6 +31,12 @@ via `models/`, Redis). Functions take an `AsyncSession` and/or `Redis` as argume
   else, by `websocket/gateway.py`.
   - `generate_room_code(redis)` — a 6-char code from an unambiguous alphabet (no 0/O/1/I/L), up to 5
     tries against Redis before giving up with a 409.
+  - `score_tiered_distance(...)` / `bucket_click_region(x, y, tier, grid=0.05)` — shared scoring and
+    distribution-bucketing for the two T7 question types, `click_region` and `numeric_estimate`: full
+    credit within one tolerance/radius, partial credit (at `partialCreditRatio`) within a second,
+    wider one, zero beyond it. `bucket_click_region` snaps a click to a coarse grid cell (default
+    5%) so the host's results heatmap has a manageable number of buckets instead of one per exact
+    pixel.
   - `assert_host_can_use_course` / `assert_host_can_use_game` — ADMIN passes if the course or game
     exists (404 otherwise); a USER needs HOST access to the course and a `user_game_access` row for
     the game (403 otherwise).
@@ -90,8 +96,10 @@ via `models/`, Redis). Functions take an `AsyncSession` and/or `Redis` as argume
     badges, time and points, prompt, an answered/correct summary); and a score histogram with the
     average, high and maximum score.
   - Charts: a bar chart for multiple_choice / true_false, a word cloud for fill_in_the_blank, none for
-    multi_select. Answer distributions are rebuilt from `session_scores.answer_data`, because Redis
-    may have expired.
+    multi_select, click_region or numeric_estimate — the type-badge map and chart dispatch here were
+    not updated for T7's two new types (see Gotchas), unlike the Host app's live results screen,
+    which does render a heatmap and a histogram for them. Answer distributions are rebuilt from
+    `session_scores.answer_data`, because Redis may have expired.
 - `__init__.py` — empty.
 
 ## How it fits in
@@ -138,15 +146,18 @@ tuning and a small per-session state row.
 
 - **Scoring has no time bonus.** `calculate_score`: COMPLETENESS gives full points for any non-empty
   answer; ACCURACY reads `answer_points` / `answerPoints` per type (fill-in-the-blank uses
-  Levenshtein distance <= `editDistance`; multi_select sums selected points, floored at 0).
+  Levenshtein distance <= `editDistance`; multi_select sums selected points, floored at 0;
+  click_region and numeric_estimate use the shared `score_tiered_distance` full/partial/zero rule).
   `answer_time_ms` is stored and never used.
 - **Answer-key logic is copied in several places.** The reveal (`gateway._answer_reveal`,
   `report_service._answer_reveal`, and inline in both `game_service` summary builders) and the
   answer-distribution keys (`record_answer`, `get_host_question_summary`,
   `report_service._extract_answer_key`) are separate copies, and they have drifted: `record_answer`
   collapses inner whitespace, the host summary only strips. `report_service` also has its own
-  `_levenshtein` (game_service uses rapidfuzz) and no `multi_select` badge, chart or distribution.
-  Adding or changing a question type means touching all of them.
+  `_levenshtein` (game_service uses rapidfuzz) and, as of T7, still no `multi_select`, `click_region`
+  or `numeric_estimate` badge, chart or distribution — it was not updated when those types were
+  added (`gateway.py` and `game_service.py` were). Adding or changing a question type means touching
+  all of them.
 - **Redis holds live state, and the MySQL fallback is not wired up.** `restore_from_mysql` has no
   callers and only returns a dict — it writes nothing to Redis. Compose runs Redis with
   `allkeys-lru` at 512 MB, and only `room:{code}` has a TTL: `session:{id}:*` keys never expire and
