@@ -109,8 +109,21 @@ refresh-token gotcha below).
   already has scores should hit the FK (inferred from the models, not exercised). There is no
   delete-course endpoint.
 - **Only `prompt` is sanitised** (bleach, tags `b i br u`, no attributes) on create, update and
-  import. `config` and `answer_data` are stored as given, and `update_question` skips the structure
-  validation that create and import run (see `schemas/CLAUDE.md`).
+  import. `config` and `answer_data` are stored as given. `update_question` does *not* skip
+  structure validation — despite `schemas/CLAUDE.md` having claimed that for a while, it merges the
+  incoming body onto the existing row and re-runs `QuestionCreate.validate_structure` whenever
+  `type`/`grading_type`/`config`/`answer_data`/`prompt_image` changes (`admin.py:376-414`-ish; see
+  `schemas/CLAUDE.md`'s "Where it runs"). Any field added to that merge dict must also be added to
+  the `if (...)` guard above it, or a PUT touching only that field skips validation silently — T8's
+  own `prompt_image` addition hit exactly this bug during its Goldfish test.
+- **`import_game` validates under a Pydantic context flag** (`context={"import": True}`, via
+  `QuestionCreate.model_validate`), so `validate_structure`'s `click_region` branch can accept the
+  legacy `imageUrl` string (no `image`) from a pre-T8 `sample_games/*.json` file — every other
+  caller passes no context and rejects it. Before validating, `import_game` also runs each question
+  through `_normalize_legacy_options`, which rewrites pre-T8 plain-string `multiple_choice`/
+  `multi_select` options into `{type: "text", value}` in place; this is a real rewrite (not just a
+  validation bypass) because, unlike a missing image, a plain string can't be stored as-is and still
+  be read back correctly by the option-shape-aware frontends.
 - **Guest merge exists twice with different rules.** `admin.merge_guest` moves the guest's scores to
   an existing user with that netid, or promotes the guest in place (sets `netid`, role USER).
   `game.merge_guest_for_session` (host) only does the first, 404s if the netid has no user, and

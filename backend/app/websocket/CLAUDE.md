@@ -141,9 +141,10 @@ own `user:{id}` room, and the host's charts and final scores carry no names.
   player's `sync_state.currentQuestion` is the compact Redis record (ids and timing) — only the host
   gets the full question payload. `rejoin_room` skips `authorise_player` when the player is already in
   Redis and does not check session status.
-- **What clients may learn about a question.** `_question_payload` sends `gradingType` and, for
-  fill-in-the-blank, `editDistance`. `answer_data` is never forwarded: `_answer_reveal` derives only
-  correct-answer facts, and only at results time. Keep it that way.
+- **What clients may learn about a question.** `_question_payload` sends `gradingType`,
+  `promptImage` (T8, alongside `prompt`, which it already sent) and, for fill-in-the-blank,
+  `editDistance`. `answer_data` is never forwarded: `_answer_reveal` derives only correct-answer
+  facts, and only at results time. Keep it that way.
 - **Connection rate limit is production-only and fail-open.** 10 connections per 10 s per IP via
   Redis (`ws_rate:{ip}`), skipped if Redis errors, keyed on the leftmost `X-Forwarded-For` /
   `X-Real-IP` value — spoofable unless the proxy overwrites it. A matching `stress_key` in the auth

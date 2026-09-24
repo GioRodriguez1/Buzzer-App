@@ -45,32 +45,54 @@ noted):
 
 | type | `config` | `answer_data` (ACCURACY only, except where noted) |
 |---|---|---|
-| `multiple_choice` | `options`: a list of >= 2 items | `answer_points`: list, one number >= 0 per option |
+| `multiple_choice` | `options`: a list of >= 2 items, each `{type: "text", value: <non-empty str>}` or `{type: "image", data: <base64>, contentType: <png\|jpeg\|gif\|webp>}` (T8; per-item shape checked unconditionally) | `answer_points`: list, one number >= 0 per option |
 | `true_false` | nothing checked | `answer_points`: dict whose keys are exactly `"true"` and `"false"` |
 | `fill_in_the_blank` | nothing checked | `acceptedAnswers`: non-empty list of non-blank strings; `answerPoints`: list of numbers >= 0, same length; `editDistance`: int >= 0, optional (default 0) |
-| `multi_select` | `options`: a list of >= 2 items | `answer_points`: list, one number per option (negatives allowed) |
-| `click_region` | `imageUrl`: non-empty string (checked regardless of grading type) | `target`: `{x, y}`, both numbers in `[0, 1]`; `fullCreditRadius`: number > 0; `partialCreditRadius`: number >= `fullCreditRadius`; `partialCreditRatio`: number in `[0, 1]` |
+| `multi_select` | `options`: same shape as `multiple_choice`, >= 2 items | `answer_points`: list, one number per option (negatives allowed) |
+| `click_region` | `image`: `{data, contentType}` in the same embedded shape (T8; checked regardless of grading type) — or, only when `validate_structure` runs under import context, the legacy `imageUrl` string with no `image` (T6 v1 file compatibility) | `target`: `{x, y}`, both numbers in `[0, 1]`; `fullCreditRadius`: number > 0; `partialCreditRadius`: number >= `fullCreditRadius`; `partialCreditRatio`: number in `[0, 1]` |
 | `numeric_estimate` | nothing checked | `correctValue`: number; `fullCreditTolerance`, `partialCreditTolerance`: numbers with `0 <= fullCreditTolerance <= partialCreditTolerance`; `partialCreditRatio`: number in `[0, 1]` |
 
 `COMPLETENESS` questions skip the `answer_data` checks (any answer earns full points); the
-`options` rule for multiple_choice and multi_select and the `imageUrl` rule for click_region still
-apply (those are `config` checks, not `answer_data` checks, so they run unconditionally).
+`options` rule for multiple_choice and multi_select and the `image`/`imageUrl` rule for click_region
+still apply (those are `config` checks, not `answer_data` checks, so they run unconditionally). The
+top-level `prompt_image` field (T8, every question type, optional) is checked against the same
+embedded-image shape whenever it's present.
 
-Example from `scripts/seed_demo.py`: `config.options = ["Mars", "Jupiter", "Saturn", "Neptune"]` with
-`answer_points = [0, 0, 1, 0]` and `points_value = 1` makes Saturn the only full-credit answer.
-`answer_points[i]` is the points earned by picking option `i`; for multiple_choice the scorer counts
-an answer as correct only when its points equal `points_value`.
+**The embedded-image shape (T8), used identically for `prompt_image`, each `config.options[]` item
+of type `"image"`, and `click_region`'s `config.image`:** `{data: <raw base64, never a "data:"
+URI>, contentType: <one of image/png|jpeg|gif|webp>}`. `data`'s decoded byte length must be under
+5 MB. Malformed base64 is a clean `ValueError` (422), not an uncaught decode exception.
 
-Where it runs: `POST /admin/games/{id}/questions` (FastAPI builds `QuestionCreate` from the body) and
-`POST /admin/games/import` (the handler calls `QuestionCreate(**q)` per question and reports a
-failure as a 422 `HTTPException`, "Question N invalid: ..."). On the create route a failure becomes
-the usual 422 `VALIDATION_ERROR`, with the message in `detail` prefixed "Value error, ". It does not
-run on `PUT`.
+**The `click_region` legacy-`imageUrl` exception only applies under import.** `import_game`
+(`routers/admin.py`) calls `QuestionCreate.model_validate(q, context={"import": True})` instead of
+plain `QuestionCreate(**q)`; `validate_structure` reads `info.context` and only then accepts
+`imageUrl`-without-`image`. Every other caller (`POST .../questions`, `update_question`'s merge)
+passes no context, so they stay strict — this is deliberate, not an oversight: loosening the check
+unconditionally would also loosen it for the normal editor path. `import_game` also normalizes
+legacy plain-string `options` (pre-T8 `sample_games/*.json`, T6) into the `{type: "text", value}`
+shape itself, before validation — see `_normalize_legacy_options` in `routers/CLAUDE.md`.
 
-Not checked: what an option is (its items can be any value), that at least one option can reach
-`points_value`, that a `true_false` answer's two values are numbers, `config` for
-fill_in_the_blank (the seed data sets `maxLength`) and true_false, that `imageUrl` is a well-formed
-or reachable URL, and that `numeric_estimate`'s `correctValue` falls within any particular range.
+Example from `scripts/seed_demo.py`: `config.options = [{"type": "text", "value": "Mars"}, ...,
+{"type": "text", "value": "Neptune"}]` with `answer_points = [0, 0, 1, 0]` and `points_value = 1`
+makes Saturn the only full-credit answer. `answer_points[i]` is the points earned by picking option
+`i`; for multiple_choice the scorer counts an answer as correct only when its points equal
+`points_value`.
+
+Where it runs: `POST /admin/games/{id}/questions` (FastAPI builds `QuestionCreate` from the body),
+`POST /admin/games/import` (per question, with import context — see above), and `PUT
+/admin/games/{id}/questions/{id}` (`update_question` merges the incoming body onto the existing
+row and re-runs `QuestionCreate(**merged)` whenever the body touches `type`, `grading_type`,
+`config`, `answer_data`, or `prompt_image` — the "does not run on PUT" claim this doc used to make
+was already stale by T7's own PUT/POST symmetry fix, before T8 extended the same merge to cover
+`prompt_image` too; see `routers/CLAUDE.md`). A failure becomes the usual 422 `VALIDATION_ERROR`
+(create) or a 422 `HTTPException` "Invalid question structure: ..." (PUT) / "Question N invalid:
+..." (import).
+
+Not checked: that at least one option can reach `points_value`, that a `true_false` answer's two
+values are numbers, `config` for fill_in_the_blank (the seed data sets `maxLength`) and true_false,
+that `numeric_estimate`'s `correctValue` falls within any particular range, and — for images —
+that the declared `contentType` matches the actual bytes (no magic-byte sniffing anywhere in this
+app, a documented accepted gap; see `docs/plans/t8-image-support.md`).
 
 ### Room creation (`RoomCreateRequest`)
 
@@ -97,11 +119,12 @@ netid).
 
 ## Gotchas
 
-- **Question structure is validated on create and import only.** `QuestionCreate.validate_structure`
-  checks `config` / `answer_data` per question type, and `POST /admin/games/import` goes through it.
-  `QuestionUpdate` has no such validator (every field optional) and `admin.update_question` assigns
-  fields as given, so a PUT can leave a question malformed, e.g. changing `type` without a matching
-  `config`.
+- **`QuestionUpdate` itself has no validator** (every field optional) — but `admin.update_question`
+  re-validates via `QuestionCreate.validate_structure` on a merged dict whenever the body touches
+  `type`/`grading_type`/`config`/`answer_data`/`prompt_image`, so PUT is not actually unguarded; see
+  "Where it runs" above and `routers/CLAUDE.md`. The guard condition and the merge dict must list
+  the same fields — T8's own goldfish test caught a version of this bug where `prompt_image` was in
+  the merge dict but not the guard, so a `prompt_image`-only PUT skipped validation entirely.
 - **The validator checks shape, not meaning.** See "Not checked" under Question validation above.
   `multi_select` allows negative `answer_points`; `multiple_choice` requires >= 0.
 - **The question-type list lives here, not in the DB.** It is the regex on `type`:
@@ -112,8 +135,9 @@ netid).
 - **`answer_data` key casing differs by type.** `answer_points` (snake_case) for multiple_choice,
   true_false and multi_select; camelCase for the other three: `acceptedAnswers`, `answerPoints`,
   `editDistance` for fill_in_the_blank; `target`, `fullCreditRadius`, `partialCreditRadius`,
-  `partialCreditRatio` (plus `imageUrl` in `config`) for click_region; `correctValue`,
-  `fullCreditTolerance`, `partialCreditTolerance`, `partialCreditRatio` for numeric_estimate.
+  `partialCreditRatio` (plus `image`, or `imageUrl` only under import, in `config`) for
+  click_region; `correctValue`, `fullCreditTolerance`, `partialCreditTolerance`,
+  `partialCreditRatio` for numeric_estimate.
 - **Length limits do not match the DB.** `RosterRowIn.netid` and `RosterEntryPatch.netid` allow 100
   chars, but `CourseRoster.netid` is `String(50)`.
 - **`QuestionPublic` has no users and is out of date.** No module references it. The live

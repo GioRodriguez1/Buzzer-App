@@ -14,6 +14,9 @@ package; the app never imports it.
   `session_scores.answer_data`.
 - `versions/003_float_points.py` (2026-06-07) — `questions.points_value` and
   `session_scores.points_awarded` go from INTEGER to FLOAT.
+- `versions/004_add_prompt_image.py` (2026-09-23) — adds nullable JSON `questions.prompt_image`
+  (T8: `{data: <base64>, contentType}`, the same embedded-image shape used inside `config` for
+  option images and `click_region`'s canvas — see `schemas/CLAUDE.md`).
 - `__init__.py` — empty.
 
 ## How it fits in
@@ -28,8 +31,8 @@ created the schema before it creates the first admin.
   injects it; from a local venv it must be exported. The comment about converting to a sync pymysql
   URL is stale: no conversion happens and the URL stays `mysql+asyncmy://`.
 - **New revisions get random hex ids.** `alembic revision --autogenerate -m ...` names the file
-  `<hash>_<slug>.py`; the existing ones are hand-numbered `001`-`003`. The `down_revision` chain
-  makes mixing safe, but pass `--rev-id 004` to keep the numbering.
+  `<hash>_<slug>.py`; the existing ones are hand-numbered `001`-`004`. The `down_revision` chain
+  makes mixing safe, but pass `--rev-id 005` to keep the numbering.
 - **Autogenerate needs the model imported** in `models/__init__.py`, and it does not detect a changed
   ENUM value list. Write that `alter_column` by hand.
 - **DB defaults differ from ORM defaults.** 001 set server defaults the models do not declare:

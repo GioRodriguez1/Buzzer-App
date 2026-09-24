@@ -31,10 +31,12 @@ Subdirectories (each has its own `CLAUDE.md` with per-file detail):
 ### types/game.ts
 
 TypeScript-only definitions for what the player receives over socket.io. No runtime code.
-Imported only by `pages/game/GameLayout.tsx` and `pages/game/GameOverPage.tsx`.
+Imported by `pages/game/GameLayout.tsx` and `pages/game/GameOverPage.tsx`, and, as of T8, also
+`pages/game/QuestionPage.tsx` and `pages/game/ResultsPage.tsx` (for the two new image types below).
 
-- **Event payloads:** `SyncStatePayload` (`status` `LOBBY | IN_PROGRESS | COMPLETED | ABANDONED`, `playerCount`, optional `questionLocked`), `PlayerJoinedPayload` (just `playerCount`), `QuestionPayload`, `AnswerResultPayload` (`isCorrect`, `pointsAwarded`, `totalScore`, optional `alreadyAnswered`), `PlayerResultsPayload` (`answerReveal`, `yourPoints`, `yourScore`, `yourRank`, `playerCount`), `PlayerGameOverPayload` (`yourFinalScore`, `yourFinalRank`, `playerCount`, `questionSummary`).
-- **Supporting types:** `PlayerAnswerReveal` (union on `type`: `multiple_choice`, `true_false`, `fill_in_the_blank`, `completeness`, `multi_select`), `QuestionSummaryItem` (per-question recap including `playerAnswer`, `pointsAwarded`, `maxPoints`, `answerReveal`).
+- **Event payloads:** `SyncStatePayload` (`status` `LOBBY | IN_PROGRESS | COMPLETED | ABANDONED`, `playerCount`, optional `questionLocked`), `PlayerJoinedPayload` (just `playerCount`), `QuestionPayload` (gained `promptImage: ImageValue | null` in T8), `AnswerResultPayload` (`isCorrect`, `pointsAwarded`, `totalScore`, optional `alreadyAnswered`), `PlayerResultsPayload` (`answerReveal`, `yourPoints`, `yourScore`, `yourRank`, `playerCount`), `PlayerGameOverPayload` (`yourFinalScore`, `yourFinalRank`, `playerCount`, `questionSummary`).
+- **Supporting types:** `PlayerAnswerReveal` (union on `type`: `multiple_choice`, `true_false`, `fill_in_the_blank`, `completeness`, `multi_select`), `QuestionSummaryItem` (per-question recap including `playerAnswer`, `pointsAwarded`, `maxPoints`, `answerReveal`, and, as of T8, `promptImage`).
+- **T8 image types:** `ImageValue` (`{data: <raw base64, never a "data:" URI>, contentType}`, the one shape used for `promptImage`, each `config.options[]` item of type `"image"`, and `click_region`'s `config.image`) and `OptionItem` (`string | {type: "text", value} | {type: "image", data, contentType}` — the plain-string branch exists because a question saved before T8 and never re-edited since still has string options; `config` passes through the socket verbatim, with no server-side migration). `config.imageUrl` (click_region) was removed from the type in T8; it's `config.image` now.
 - **`PlayerPhase`:** `'lobby' | 'question' | 'feedback' | 'results' | 'gameover'`, the `phase` value kept in `GameLayout`.
 
 ## How it fits in
