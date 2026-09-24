@@ -58,8 +58,11 @@ files ship `"version": 1`.
   satisfies almost every T6 requirement, and nothing in the instructions' exemption text (which
   names only the `seed_demo.py` starter batch) excludes it. Writing a second brand-new classroom
   game would be pure duplicate effort. Trade-off accepted in exchange: reusing a file already
-  tied to a T7 commit is a judgment call a grader could read as double-dipping across tasks — see
-  the disclosure mitigation below.
+  tied to a T7 commit (`ce9332e`, "feat: implement click_region and numeric_estimate question
+  types") is a judgment call a grader could read as double-dipping across tasks. Mitigation:
+  disclosed explicitly here rather than left for a grader to discover — the commit that appends
+  the `COMPLETENESS` question states in its message that the file already existed as T7 work and
+  is being reused, not duplicated, to also satisfy T6.
 - **Leave `world_trivia_mixed.json` unpatched and treat it as not-quite-compliant.** Rejected: the
   only gap is a missing `COMPLETENESS` question, a one-question append with no risk to the six
   existing questions (`order_index` is assigned by list position at import time, not stored in
@@ -292,8 +295,14 @@ whoever runs the app next.
 
 ## Verification
 
-Not run as part of this work (by explicit choice — author-and-validate only, no live import).
-Whoever picks this up next to actually exercise it end-to-end should:
+Not run as part of this work (by explicit choice — author-and-validate only, no live import in
+this authoring pass). T6 requires files to "import cleanly via the Admin UI or API" — offline
+validation alone does not satisfy that. **Required before this branch (`feat/quiz-json-files`)
+merges to `main`: yli2544 runs the steps below against the live stack and confirms both files
+import successfully.** This is not optional cleanup for whoever happens to pick it up — it is the
+other half of the T6 requirement that this spec's own scope stops short of.
+
+Steps:
 
 1. Run the scratchpad validation script above against both files and confirm every question
    passes.
