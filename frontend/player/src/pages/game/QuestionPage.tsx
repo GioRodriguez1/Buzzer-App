@@ -1,6 +1,33 @@
 import { useRef, useState, useCallback, useEffect } from 'react';
 import { useGame } from './GameLayout';
 import { TimerBar } from '../../components/ui/TimerBar';
+import type { ImageValue, OptionItem } from '../../types/game';
+
+function toDataUri(image: ImageValue | null | undefined): string | undefined {
+  return image ? `data:${image.contentType};base64,${image.data}` : undefined;
+}
+
+// Renders one option: its text, or its image (with its own load-failure state — unlike
+// ClickRegionCapture, nothing here handled a broken image before). Also tolerates a plain
+// string — a question saved before T8 shipped and never re-edited since.
+function OptionContent({ opt }: { opt: OptionItem }) {
+  const [failed, setFailed] = useState(false);
+  if (typeof opt === 'string') return <span>{opt}</span>;
+  if (opt.type === 'image') {
+    if (failed) {
+      return <span className="text-xs italic opacity-80">Image failed to load</span>;
+    }
+    return (
+      <img
+        src={`data:${opt.contentType};base64,${opt.data}`}
+        onError={() => setFailed(true)}
+        alt=""
+        className="max-h-16 max-w-full rounded-md object-contain"
+      />
+    );
+  }
+  return <span>{opt.value}</span>;
+}
 
 const OPTION_COLORS = [
   'bg-red-600 hover:bg-red-500 border-red-500',
@@ -131,6 +158,21 @@ export default function QuestionPage() {
     </p>
   );
 
+  // Was never rendered anywhere in this file before T8 — confirmed by reading it — so this is
+  // new UI, not an addition to an existing block.
+  const promptBlock = (
+    <div className="text-center px-2 pb-1">
+      <p className="text-slate-100 text-lg font-semibold leading-snug">{currentQuestion.prompt}</p>
+      {currentQuestion.promptImage && (
+        <img
+          src={toDataUri(currentQuestion.promptImage)}
+          alt=""
+          className="mt-3 max-h-56 max-w-full mx-auto rounded-xl border border-slate-600 object-contain"
+        />
+      )}
+    </div>
+  );
+
   const lockedMsg = (
     <p className="text-center text-amber-400 text-sm mt-4 font-semibold">
       Answers locked — waiting for results…
@@ -145,6 +187,7 @@ export default function QuestionPage() {
           {questionLabel}
           <TimerBar key={currentQuestion.questionId} totalSeconds={currentQuestion.timeLimitSeconds} paused={questionLocked} />
         </div>
+        {promptBlock}
         {options.map((opt, i) => (
           <button
             key={i}
@@ -155,7 +198,7 @@ export default function QuestionPage() {
               ${OPTION_COLORS[i % OPTION_COLORS.length]}`}
           >
             <span className="text-2xl font-black w-8 shrink-0">{optionLabel(i)}</span>
-            <span>{opt}</span>
+            <OptionContent opt={opt} />
           </button>
         ))}
         {submitted && <p className="text-center text-slate-400 text-sm mt-4">Answer submitted — waiting for results…</p>}
@@ -169,6 +212,7 @@ export default function QuestionPage() {
       <div className="min-h-screen flex flex-col justify-center p-4 gap-4">
         {questionLabel}
         <TimerBar key={currentQuestion.questionId} totalSeconds={currentQuestion.timeLimitSeconds} paused={questionLocked} />
+        {promptBlock}
         <button
           disabled={submitted || questionLocked}
           onClick={() => submit({ selectedValue: true })}
@@ -197,6 +241,7 @@ export default function QuestionPage() {
       <div className="min-h-screen flex flex-col justify-center p-4 gap-5">
         {questionLabel}
         <TimerBar key={currentQuestion.questionId} totalSeconds={currentQuestion.timeLimitSeconds} paused={questionLocked} />
+        {promptBlock}
 
         {submitted ? (
           <div className="flex flex-col items-center gap-3">
@@ -248,6 +293,7 @@ export default function QuestionPage() {
           {questionLabel}
           <TimerBar key={currentQuestion.questionId} totalSeconds={currentQuestion.timeLimitSeconds} paused={questionLocked} />
         </div>
+        {promptBlock}
         <p className="text-center text-slate-400 text-sm">Select all that apply</p>
         {options.map((opt, i) => {
           const isSelected = selectedIndices.has(i);
@@ -267,7 +313,7 @@ export default function QuestionPage() {
                 ${isSelected ? 'border-white bg-white text-indigo-700' : 'border-slate-500 text-slate-400'}`}>
                 {isSelected ? '✓' : optionLabel(i)}
               </span>
-              <span>{opt}</span>
+              <OptionContent opt={opt} />
             </button>
           );
         })}
@@ -292,6 +338,7 @@ export default function QuestionPage() {
       <div className="min-h-screen flex flex-col justify-center p-4 gap-5">
         {questionLabel}
         <TimerBar key={currentQuestion.questionId} totalSeconds={currentQuestion.timeLimitSeconds} paused={questionLocked} />
+        {promptBlock}
 
         {submitted ? (
           <div className="flex flex-col items-center gap-3">
@@ -341,11 +388,12 @@ export default function QuestionPage() {
   }
 
   if (currentQuestion.type === 'click_region') {
-    const imageUrl = currentQuestion.config.imageUrl;
+    const imageUrl = toDataUri(currentQuestion.config.image);
     return (
       <div className="min-h-screen flex flex-col justify-center p-4 gap-5">
         {questionLabel}
         <TimerBar key={currentQuestion.questionId} totalSeconds={currentQuestion.timeLimitSeconds} paused={questionLocked} />
+        {promptBlock}
 
         {submitted ? (
           <div className="flex flex-col items-center gap-3">

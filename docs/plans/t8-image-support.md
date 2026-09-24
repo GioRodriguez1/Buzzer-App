@@ -7,10 +7,12 @@
 > T8 is being implemented while T4 (`docs/plans/t4-ui-restructuring.md`, fully speced and signed
 > off) is implemented concurrently, on a separate branch, by someone else — see "Coordination with
 > T4" under Detailed Implementation; that section is load-bearing, not a footnote.
+> Goldfish-tested 2026-09-23 in a fresh session; findings are folded into this revision (see
+> "Goldfish findings addressed in this revision" below).
 
 ## Design-review findings addressed in this draft
 
-Two review passes ran during design, before any code — findings are folded into this document
+Three review passes ran during design, before any code — findings are folded into this document
 directly rather than left as open tradeoffs.
 
 1. **First design pass proposed a normalized `images` table** (a new model, an unauthenticated
@@ -41,6 +43,27 @@ directly rather than left as open tradeoffs.
    question entirely. That synthesis is this document's actual recommendation — no table, no new
    route, no cleanup-diffing logic — and it resolves all three findings above by construction, not
    as a remaining tradeoff.
+3. **A Goldfish test on this draft (fresh session, no memory of the design discussion) surfaced four
+   gaps, verified against source rather than just against this document, all now folded in below:**
+   - The two flat `prompt_image_data`/`prompt_image_content_type` columns and the config-embedded
+     `{data, contentType}` shape described "base64" and "`data:` URI" inconsistently — enough to let
+     two implementers build incompatible pieces. Resolved by picking one canonical shape,
+     `{data: <raw base64>, contentType: <mime>}`, used everywhere an image appears (prompt, options,
+     `click_region`), with `data` never a `data:` URI — see "Backend — schema and validation" below.
+   - Storing that shape as two flat string columns never got a MySQL type, and this file's own
+     convention (`Text`, already used for `prompt`) caps at 64KB — about 100x too small for a 5MB
+     image as base64. Resolved by making `prompt_image` a single nullable `JSON` column instead,
+     matching how `config`/`answer_data` already avoid this exact problem.
+   - `update_question`'s merge-dict fix, as first drafted, added the new field to the merged dict but
+     not to the `if (...)` guard that decides whether the merge block runs at all — a `PUT` touching
+     only the image would have skipped validation entirely, contradicting this document's own
+     Verification checklist. Fixed by adding `prompt_image` to both.
+   - The `import_game` legacy-`imageUrl` bypass was stated as an outcome ("imports successfully, no
+     image") with no implementation mechanism, and the two obvious ones either loosen validation for
+     every caller (breaking the "replace" decision) or duplicate validation logic (a drift pattern
+     `services/CLAUDE.md` already documents elsewhere in this codebase). Resolved with a Pydantic v2
+     validation-context flag that only `import_game` sets — see "Importing legacy `imageUrl` files"
+     below.
 
 ## Problem
 
@@ -56,20 +79,23 @@ it lands, and there's no existing pattern in this codebase to imitate for it.
 
 ## Technical Plan
 
-No new table, no new router, no new upload endpoint. Two new nullable columns on `Question`
-(`prompt_image_data`, `prompt_image_content_type` — both base64/content-type strings) for the one
-image field every question type can have regardless of type; option images and the `click_region`
-image are embedded as base64 directly inside the existing `config` JSON, next to the type-specific
-fields they already sit beside (`options`, `target`/radii). The browser-side "upload" is just
-reading the selected file into a base64 string (`FileReader`) and including it as an ordinary field
-in the same question create/update JSON payload every other field already goes through — size and
-content-type checks become `validate_structure` checks, not a separate route's job. Delivery is
-free: every payload that already includes a question's `prompt`/`config` (the detail response, the
-live `new_question` socket event, both game-over summaries) carries the image data along with it,
-so every existing `<img src={imageUrl}>` render site (`ClickRegionPicker` in Admin,
-`ClickRegionCapture` and the option buttons in Player, both of Host's results/game-over screens)
-just points its `src` at the base64 `data:` URI directly instead of an external URL — a small,
-mechanical change to each, not a rewrite.
+No new table, no new router, no new upload endpoint. One new nullable JSON column on `Question`
+(`prompt_image`, shaped `{data: <raw base64>, contentType: <mime>}`) for the one image field every
+question type can have regardless of type; option images and the `click_region` image are embedded
+in the same shape directly inside the existing `config` JSON, next to the type-specific fields they
+already sit beside (`options`, `target`/radii). This is one canonical embedded-image shape used
+everywhere — `data` is always raw base64, never a `data:` URI, so `contentType` is the single source
+of truth for the MIME type rather than a second copy that could disagree with one baked into a URI
+prefix. The browser-side "upload" reads the selected file via `FileReader.readAsDataURL()` and
+strips its `data:<mime>;base64,` prefix to get the raw base64 for storage, including it as an
+ordinary field in the same question create/update JSON payload every other field already goes
+through — size and content-type checks become `validate_structure` checks, not a separate route's
+job. Delivery is free: every payload that already includes a question's `prompt`/`config` (the
+detail response, the live `new_question` socket event, both game-over summaries) carries the image
+data along with it, so every existing `<img src={imageUrl}>` render site (`ClickRegionPicker` in
+Admin, `ClickRegionCapture` and the option buttons in Player, both of Host's results/game-over
+screens) builds a `data:` URI from the stored `{data, contentType}` and points its `src` there
+instead of an external URL — a small, mechanical change to each, not a rewrite.
 
 `click_region`'s `config.imageUrl` is **replaced**, not kept alongside the new mechanism — see
 "Consequences of replacing `imageUrl`" below for what that costs and how it's mitigated.
@@ -78,15 +104,15 @@ mechanical change to each, not a rewrite.
 
 | File | What changes |
 |---|---|
-| new Alembic revision | `questions.prompt_image_data`, `questions.prompt_image_content_type` — both nullable strings. No new table. |
-| `backend/app/schemas/admin.py` | `QuestionCreate`/`QuestionUpdate`/`QuestionResponse` gain `prompt_image_data`/`prompt_image_content_type`; `validate_structure` gains shape/size/content-type checks for option images, the `click_region` image, and the two new prompt-image fields; a real per-item shape check on `multiple_choice`/`multi_select` options (none exists today) |
-| `backend/app/routers/admin.py` | `update_question`'s existing merge-then-revalidate block (confirmed current source, `admin.py:376-414` — it already re-validates on PUT, despite `schemas/CLAUDE.md` claiming otherwise) must add the two new prompt-image fields to its merged dict; `import_game` gets a legacy-`imageUrl` acceptance case for `click_region` questions (T6 compatibility, see below) — **also edited by T4 concurrently, see "Coordination with T4"** |
-| `backend/app/services/game_service.py`, `backend/app/websocket/gateway.py` | `_question_payload`, `_host_question_payload`, `get_player_question_summary`, `get_host_question_summary` each need the two prompt-image fields added alongside `prompt`, which they already carry; `config.image` and reshaped `config.options` ride along for free since these already pass `config` through verbatim |
-| `frontend/admin/src/pages/QuestionEditorPage.tsx` | prompt-image file input; `McOption` reshaped (text-or-image, not both); `ClickRegionPicker` swaps its URL `<Input>` for a file input; `buildMcPayload`/`buildMsPayload`/`questionToForm`/`formToPayload` and the read-only list preview updated for the new option shape — **check whether `frontend/host/src/pages/QuestionEditorPage.tsx` exists yet when this work lands; if so, apply the same edit there too** (see "Coordination with T4") |
-| `frontend/player/src/pages/game/QuestionPage.tsx` | option buttons render text-or-image per option (currently plain `<span>{opt}</span>`, no image-load handling to reuse); `ClickRegionCapture`'s `src` becomes `config.image.data` directly; prompt rendering gains an optional image |
+| new Alembic revision | `questions.prompt_image` — one nullable `JSON` column, shaped `{data, contentType}`. No new table. |
+| `backend/app/schemas/admin.py` | `QuestionCreate`/`QuestionUpdate`/`QuestionResponse` gain `prompt_image`; `validate_structure` gains shape/size/content-type checks for option images, the `click_region` image, and the new `prompt_image` field (one canonical `{data: <raw base64>, contentType}` shape for all three); a real per-item shape check on `multiple_choice`/`multi_select` options (none exists today); the `click_region` branch also gains an import-context escape hatch (see "Importing legacy `imageUrl` files") |
+| `backend/app/routers/admin.py` | `update_question`'s existing merge-then-revalidate block (confirmed current source, `admin.py:376-414` — it already re-validates on PUT, despite `schemas/CLAUDE.md` claiming otherwise) must add `prompt_image` to **both** its merged dict and the `if (...)` guard that decides whether the block runs at all — the dict alone isn't enough, see "Backend — schema and validation" below; `import_game` calls `QuestionCreate.model_validate(q, context={"import": True})` so `click_region` questions with legacy `imageUrl` (no `image`) still import (T6 compatibility, see below) — **also edited by T4 concurrently, see "Coordination with T4"** |
+| `backend/app/services/game_service.py`, `backend/app/websocket/gateway.py` | `_question_payload`, `_host_question_payload`, `get_player_question_summary`, `get_host_question_summary` each need `prompt_image` added alongside `prompt`, which they already carry; `config.image` and reshaped `config.options` ride along for free since these already pass `config` through verbatim |
+| `frontend/admin/src/pages/QuestionEditorPage.tsx` | prompt-image file input (`FileReader.readAsDataURL()`, then strip the `data:...;base64,` prefix before storing); `McOption` reshaped (text-or-image, not both); `ClickRegionPicker` swaps its URL `<Input>` for a file input; `buildMcPayload`/`buildMsPayload`/`questionToForm`/`formToPayload` and the read-only list preview updated for the new option shape — **check whether `frontend/host/src/pages/QuestionEditorPage.tsx` exists yet when this work lands; if so, apply the same edit there too** (see "Coordination with T4") |
+| `frontend/player/src/pages/game/QuestionPage.tsx` | option buttons render text-or-image per option (currently plain `<span>{opt}</span>`, no image-load handling to reuse); `ClickRegionCapture`'s `src` becomes a `data:` URI built from `config.image.data`/`contentType` (`data` is raw base64, not already a URI); **prompt text plus an optional image added to all six branches — the prompt isn't rendered here at all today, confirmed against source, so this is new UI, not an addition to an existing block** |
 | `frontend/host/src/pages/game/ResultsPage.tsx` | `buildBars`'s string-concatenated `label` needs restructuring to carry an image instead of just text |
 | `frontend/host/src/pages/game/GameOverPage.tsx` | `QuestionCard`'s inline option rendering gains an image branch (simpler than `ResultsPage`'s change — option text already renders as its own node here, not folded into a bar's label string) |
-| `frontend/host/src/types/game.ts`, `frontend/player/src/types/game.ts` | each app's own hand-maintained wire-type copy needs `options` widened and the two prompt-image fields added |
+| `frontend/host/src/types/game.ts`, `frontend/player/src/types/game.ts` | each app's own hand-maintained wire-type copy needs `options` widened and the `prompt_image` field added |
 | `tests/integration/` | new scenarios for image-bearing questions round-tripping through create/import/export; re-check `tests/integration/conftest.py` and `scripts/seed_demo.py` — any place that builds a question payload directly, not just the two known callers of `POST .../games`, per the exact lesson T4's "second Goldfish pass" already demonstrated for a different required-field change |
 
 ## Alternatives
@@ -125,38 +151,74 @@ part of what motivated the base64-embedded design above.
 
 ### Backend — schema and validation
 
-Two new nullable `Question` columns, `prompt_image_data: str | None` and
-`prompt_image_content_type: str | None`, both base64/MIME strings, added via a new Alembic revision
-(no new table). `QuestionCreate`/`QuestionUpdate`/`QuestionResponse` in `schemas/admin.py` carry the
-same two fields.
+One new nullable `Question` column, `prompt_image: dict | None` (SQLAlchemy `JSON`, matching how
+`config`/`answer_data` are already declared), added via a new Alembic revision — no new table, and
+no separate size decision to get wrong: `JSON` has no small fixed cap, unlike `Text` (which this
+file already uses for `prompt`/`description` and caps at 64KB, far under a single 5MB image as
+base64). `QuestionCreate`/`QuestionUpdate`/`QuestionResponse` in `schemas/admin.py` carry the same
+field.
+
+**One canonical embedded-image shape, used everywhere an image appears — the prompt, each option,
+and the `click_region` canvas:** `{data: <raw base64 str, no "data:" prefix>, contentType: <one of
+image/png|jpeg|gif|webp>}`. `data` is deliberately *not* a `data:` URI, so `contentType` is the only
+place the MIME type lives — there's no second, URI-embedded copy that could disagree with it. Every
+render site builds the URI itself, `` `data:${contentType};base64,${data}` ``, rather than reading a
+ready-made one out of storage.
 
 `validate_structure` gains:
 - For `multiple_choice`/`multi_select`: each item in `config.options` must be
-  `{type: "text", value: <non-empty str>}` or `{type: "image", data: <data: URI str>, contentType:
-  <one of image/png|jpeg|gif|webp>}`, and the base64 payload's decoded byte length must be under the
-  size cap (5 MB recommended — checked against `docker-compose.yml`'s `mysql` service, which sets no
+  `{type: "text", value: <non-empty str>}` or `{type: "image", data: <raw base64 str>, contentType:
+  <one of image/png|jpeg|gif|webp>}`, and `data`'s decoded byte length must be under the size cap
+  (5 MB recommended — checked against `docker-compose.yml`'s `mysql` service, which sets no
   `max_allowed_packet` override, so the `mysql:8.0` image's built-in default applies with headroom
-  to spare). This is a real, new per-item shape check — today `validate_structure` only checks
-  `isinstance(opts, list) and len(opts) >= 2`, per `schemas/CLAUDE.md`'s own "not checked" note; this
-  isn't loosening an existing guarantee.
+  to spare; that only bounds the wire packet, not column capacity, which is why `prompt_image` is
+  `JSON` rather than a sized string column — see above). This is a real, new per-item shape check —
+  today `validate_structure` only checks `isinstance(opts, list) and len(opts) >= 2`, per
+  `schemas/CLAUDE.md`'s own "not checked" note; this isn't loosening an existing guarantee.
 - For `click_region`: `config.image` (was `config.imageUrl`) must be `{data, contentType}` in the
-  same shape and under the same size cap, unconditionally (matching today's `imageUrl` check, which
-  runs regardless of grading type). `answer_data.target`/radii checks are unchanged.
-- For the two new top-level prompt-image fields: same shape/size/content-type checks, both optional.
+  same shape and under the same size cap. Required unconditionally (matching today's `imageUrl`
+  check, which runs regardless of grading type) **except when validating under import context** —
+  see "Importing legacy `imageUrl` files" below. `answer_data.target`/radii checks are unchanged.
+- For the new top-level `prompt_image` field: same shape/size/content-type checks; the field itself
+  stays optional (nullable).
+- Malformed base64 (fails to decode) is surfaced as a `ValueError` from this same check, like any
+  other shape problem — it must not be allowed to raise an uncaught decode error that would surface
+  as a bare 500 instead of the usual 422.
 
-**`update_question`'s existing PUT-validation merge dict must add the two new prompt-image fields
-explicitly.** Confirmed against current source (`backend/app/routers/admin.py:376-414`): this route
-already re-validates `type`/`grading_type`/`config`/`answer_data`/`prompt`/`time_limit_seconds`/
-`points_value` on `PUT` by merging the incoming body onto the existing row's values and re-running
-`QuestionCreate(**merged)` — `schemas/CLAUDE.md`'s claim that "PUT has no validator" is stale (a
-second stale-doc instance found during this design, after the Player app's `click_region`/
-`numeric_estimate` support being undocumented). Without adding `prompt_image_data`/
-`prompt_image_content_type` to that merge dict, a `PUT` could set bogus image data and bypass
-validation entirely — the merge dict is the actual enforcement point, not the schema by itself.
+**`update_question`'s existing PUT-validation merge dict, and the condition that decides whether it
+runs at all, both need `prompt_image` added.** Confirmed against current source
+(`backend/app/routers/admin.py:376-414`): this route already re-validates `type`/`grading_type`/
+`config`/`answer_data`/`prompt`/`time_limit_seconds`/`points_value` on `PUT`, but only when the
+incoming body touches one of `type`/`grading_type`/`config`/`answer_data` — the `if (...)` guard at
+`admin.py:380-385` checks only those four fields before entering the merge-and-revalidate block.
+Adding `prompt_image` to the `merged = {...}` dict is necessary but **not sufficient**: a `PUT` that
+sets *only* `prompt_image` — an entirely ordinary request, replacing just the prompt image — touches
+none of the four fields the guard checks, so it would skip the merge block, and therefore skip
+validation, entirely. The guard condition itself must also check `body.prompt_image is not None`, or
+a bogus `prompt_image` value sails through unvalidated on `PUT` even though `POST` rejects it —
+`schemas/CLAUDE.md`'s claim that "PUT has no validator" is stale (a second stale-doc instance found
+during this design, after the Player app's `click_region`/`numeric_estimate` support being
+undocumented), but only once both the guard and the merge dict are fixed together.
+
+### Importing legacy `imageUrl` files
+
+`import_game` (`backend/app/routers/admin.py`) calls `QuestionCreate(**q)` per question today
+(confirmed, `schemas/CLAUDE.md`). A v1 `sample_games.json` `click_region` question has `imageUrl`,
+never `image` — no bytes to give — and per T6 must keep importing unmodified. Loosening
+`validate_structure`'s `click_region` check to accept `imageUrl`-only unconditionally would also
+loosen it for the normal editor's create/update path, undermining the "replace `imageUrl`, don't
+keep it" decision above. Instead, `import_game` validates via Pydantic v2's validation context —
+`QuestionCreate.model_validate(q, context={"import": True})` — and `validate_structure` (as a
+`model_validator(mode="after")` that accepts an `info: ValidationInfo` parameter) reads that context
+to allow `imageUrl`-without-`image` for `click_region` *only* when `info.context` marks the call as
+an import. Every other caller — `POST .../questions`, and `update_question`'s merge above — calls
+plain `QuestionCreate(**merged)` with no context, so they stay strict by construction: a caller that
+forgets to pass the context makes import *too strict* (fails loudly on a legacy file) rather than
+making the editor path silently loose, which is the safer failure direction.
 
 ### Consequences of replacing `imageUrl` (accepted, not silently absorbed)
 
-1. **Existing `click_region` questions lose their image.** A migration can add the new columns, but
+1. **Existing `click_region` questions lose their image.** A migration can add the new column, but
    it cannot safely re-fetch each existing `config.imageUrl` (dead links, no guaranteed network
    access from inside an Alembic migration, indefinite hang risk) — so any `click_region` question
    created before this ships has no image until someone re-opens it in the editor and uploads one.
@@ -164,24 +226,27 @@ validation entirely — the merge dict is the actual enforcement point, not the 
    dev/seed rows, this is a non-issue.
 2. **T6's "v1 `sample_games.json` files must keep importing unmodified" guarantee is at risk.** A v1
    file's `click_region` question only ever has `imageUrl`, never `image` — it has no bytes to give.
-   **Resolution:** `import_game`'s per-question validation specifically accepts a `click_region`
-   question with `imageUrl` present and `image` absent — the question imports successfully with no
-   image, not a 422. Every other creation path (the normal editor form) requires `image`, matching
-   the "replace" decision for anything authored going forward.
+   **Resolution:** the import-context bypass described in "Importing legacy `imageUrl` files" above
+   — the question imports successfully with no image, not a 422. Every other creation path (the
+   normal editor form, and any `PUT`) requires `image`, matching the "replace" decision for anything
+   authored going forward.
 
 ### Frontend — Admin (`frontend/admin/src/pages/QuestionEditorPage.tsx`)
 
 Prompt gains an optional file input alongside the existing prompt textarea; the selected file is
-read client-side via `FileReader` into a base64 string and held in form state, submitted as
-`prompt_image_data`/`prompt_image_content_type` on save — reject oversized or wrong-content-type
-files in the UI before they're ever added to the payload (`validate_structure` is the real gate, not
-this check, but this avoids a round-trip for an obviously-bad file). `McOption` gains a per-option
+read client-side via `FileReader.readAsDataURL()`, which returns a full `data:<mime>;base64,<data>`
+URI — the code strips that prefix to get the raw base64 payload, pairs it with the MIME type (from
+`File.type` or the same prefix) into `{data, contentType}`, and holds it in form state, submitted as
+`prompt_image` on save — reject oversized or wrong-content-type files in the UI before they're ever
+added to the payload (`validate_structure` is the real gate, not this check, but this avoids a
+round-trip for an obviously-bad file). `McOption` gains a per-option
 toggle between text and image; `buildMcPayload`/`buildMsPayload`/`questionToForm`/`formToPayload`
 (which currently collapse `McOption[]` straight to `string[]`) and the read-only per-question list
 preview (currently `<span>{opt}</span>`) both need updating for the new shape. `ClickRegionPicker`
 (currently a plain `<img src={imageUrl}>` fed by a debounced URL `<Input>`, with existing
 load-failure/retry handling) swaps that `<Input>` for a file input; its `<img>` element and
-load-failure/retry states carry over unchanged, just fed a `data:` URI instead of an external URL.
+load-failure/retry states carry over unchanged, just fed a `data:` URI built from
+`config.image.data`/`contentType` instead of an external URL.
 
 ### Frontend — Player (`frontend/player/src/pages/game/QuestionPage.tsx`)
 
@@ -189,10 +254,15 @@ The `multiple_choice`/`multi_select` branches (currently `<button>{letter}{opt}<
 option, `opt` a plain string) render either the existing text `<span>` or an `<img>` sized within
 the button, per option — this file currently has zero image-load-failure handling anywhere in these
 branches (unlike `ClickRegionCapture`, which already has some), so a broken-image state needs adding
-alongside the new `<img>`. `ClickRegionCapture`'s `src` becomes `config.image.data` directly, no
-other change to its tap-capture/scoring-display logic. Prompt rendering gains an optional image
-alongside the existing prompt text — exact current render location to be confirmed against source
-before implementation (not yet pinned down by this document).
+alongside the new `<img>`. `ClickRegionCapture`'s `src` becomes a `data:` URI built from
+`config.image.data`/`contentType` (`data` is raw base64, not already a URI — same construction as
+`ClickRegionPicker`'s), no other change to its tap-capture/scoring-display logic. **Prompt rendering
+does not exist in this file today** — confirmed by reading it: none of the six question-type
+branches render `currentQuestion.prompt`, only `questionLabel` ("Question X of Y") and a `TimerBar`.
+Each branch gains a prompt-text block (`currentQuestion.prompt`) plus an optional image immediately
+below/alongside it, sourced from `currentQuestion.promptImage` — this is new rendering, not a small
+edit to something existing, and touches all six branches, not just the ones that get option/canvas
+images.
 
 ### Frontend — Host (`ResultsPage.tsx`, `GameOverPage.tsx`)
 
@@ -269,23 +339,34 @@ to `Question` — different classes), `backend/app/schemas/admin.py` (different 
 - An oversized or wrong-content-type file is rejected with a clear client-side error before ever
   reaching the server, and independently rejected server-side by `validate_structure` if the
   client-side check is bypassed.
-- `PUT`-ing an existing question with a bogus `prompt_image_data` value (not a `data:` URI) is
-  rejected — confirms the `update_question` merge-dict fix actually gates it, not just `POST`.
+- `PUT`-ing an existing question with only a bogus `prompt_image` value (malformed shape, or `data`
+  that isn't valid base64), touching no other field, is rejected — confirms both the
+  `update_question` guard condition and the merge-dict fix actually gate it, not just `POST`.
+- A `POST`/`PUT` through the normal editor path (no import context) with `click_region`'s legacy
+  `imageUrl` and no `image` is rejected — confirms the import bypass is scoped to import only, not
+  loosened for every caller.
 - `pytest` (full integration suite) and `python scripts/seed_demo.py` both still run clean after the
   schema change — neither builds a question payload that the reshaped fields would reject.
 
 ## What to confirm before implementation
 
-1. **Existing `click_region` questions losing their image is an acceptable cost.** Not resolved by
-   this document — see "Consequences of replacing `imageUrl`." Recommend counting existing
-   `click_region` questions first; if the count is non-trivial, revisit before implementing rather
-   than after.
-2. **Size cap (5 MB) and allowed content types (`png`/`jpeg`/`gif`/`webp`) are acceptable defaults.**
-   Not load-bearing to the architecture — easy to change later, but worth a deliberate yes rather
-   than an assumed one.
-3. **Coordination with T4's implementer on the two overlaps above has actually happened** (not just
-   documented here) — `import_game`, and the timing of when `frontend/host/src/pages/
-  QuestionEditorPage.tsx` gets created relative to this work.
+All four resolved 2026-09-23, immediately before implementation started:
+
+1. **Existing `click_region` questions losing their image: accepted.** `sample_games/*.json` has
+   exactly one `click_region` question (a bundled example file, not live data — it round-trips fine
+   via the import-context bypass regardless of this decision); the dev DB wasn't running to count any
+   real rows, and this is pre-launch/dev data, so the loss is accepted without further checking.
+2. **Size cap (5 MB) and allowed content types (`png`/`jpeg`/`gif`/`webp`): accepted as-is.**
+3. **Coordination with T4's implementer on the two overlaps (`import_game`, and
+   `frontend/host/src/pages/QuestionEditorPage.tsx`'s creation timing): confirmed done.**
 4. **The exact current render location of a question's prompt in `frontend/player/src/pages/game/
-   QuestionPage.tsx`** — noted above as not yet confirmed against source; pin down before writing
-   the prompt-image UI for that file.
+   QuestionPage.tsx`: resolved, and it changes this document's Player scope.** Read directly: the
+   prompt is not rendered anywhere in this file, in any of the six question-type branches — every
+   branch shows `questionLabel` ("Question X of Y") and a `TimerBar`, but never
+   `currentQuestion.prompt`. The type carries it (`types/game.ts:24`) and it's used later in
+   `GameOverPage.tsx`'s recap, just never during the live question. This document originally assumed
+   prompt text already rendered here and just needed an image "alongside" it — that assumption was
+   wrong. **Decision: T8 adds the missing prompt text display together with the optional image**, in
+   the same change to this file, since an image with no question text above it isn't usable on its
+   own. This is a small scope addition to the "Frontend — Player" section below, not a new open
+   question.

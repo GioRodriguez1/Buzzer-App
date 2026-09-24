@@ -4,6 +4,18 @@ export interface SyncStatePayload {
   questionLocked?: boolean;
 }
 
+// The one canonical embedded-image shape (backend schemas/admin.py): data is raw base64, never
+// a "data:" URI. Build the URI at render time: `data:${contentType};base64,${data}`.
+export interface ImageValue { data: string; contentType: string }
+
+// An option is normally {type, value|...}, but a question saved before T8 shipped and never
+// re-edited since still has plain-string options — config passes through the socket verbatim,
+// with no server-side migration, so both shapes can arrive.
+export type OptionItem =
+  | string
+  | { type: 'text'; value: string }
+  | { type: 'image'; data: string; contentType: string };
+
 export interface PlayerJoinedPayload {
   playerCount: number;
 }
@@ -22,7 +34,8 @@ export interface QuestionPayload {
   totalQuestions: number;
   type: QuestionType;
   prompt: string;
-  config: { options?: string[]; maxLength?: number; imageUrl?: string; unit?: string };
+  promptImage: ImageValue | null;
+  config: { options?: OptionItem[]; maxLength?: number; image?: ImageValue; unit?: string };
   timeLimitSeconds: number;
   pointsValue: number;
 }
@@ -67,9 +80,10 @@ export interface PlayerResultsPayload {
 export interface QuestionSummaryItem {
   questionId: number;
   prompt: string;
+  promptImage: ImageValue | null;
   type: QuestionType;
   gradingType: 'ACCURACY' | 'COMPLETENESS';
-  config: { options?: string[]; maxLength?: number; imageUrl?: string; unit?: string };
+  config: { options?: OptionItem[]; maxLength?: number; image?: ImageValue; unit?: string };
   pointsAwarded: number;
   maxPoints: number;
   answerTimeMs: number | null;

@@ -15,11 +15,17 @@ type QuestionType =
   | 'numeric_estimate';
 type GradingType = 'ACCURACY' | 'COMPLETENESS';
 
+// The one canonical embedded-image shape (backend schemas/admin.py): data is raw base64, never
+// a "data:" URI, so contentType is the only place the MIME type lives. Used for prompt_image,
+// each option's image, and click_region's config.image.
+interface ImageValue { data: string; contentType: string }
+
 interface Question {
   id: number;
   type: QuestionType;
   grading_type: GradingType;
   prompt: string;
+  prompt_image: ImageValue | null;
   config: Record<string, unknown>;
   answer_data: Record<string, unknown>;
   time_limit_seconds: number;
@@ -29,13 +35,88 @@ interface Question {
 
 interface Game { id: number; title: string }
 
+// ---- image upload helpers ----
+
+const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB — matches the backend's validate_structure cap
+
+// FileReader.readAsDataURL() returns a full "data:<mime>;base64,<data>" URI — strip the prefix
+// to get the raw base64 payload this app stores everywhere (never the URI itself).
+function readImageFile(file: File): Promise<ImageValue> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      const commaIndex = result.indexOf(',');
+      if (commaIndex === -1) {
+        reject(new Error('Could not read the selected file.'));
+        return;
+      }
+      resolve({ contentType: file.type, data: result.slice(commaIndex + 1) });
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Could not read the selected file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+// Client-side size/content-type check so an obviously-bad file never round-trips to the server —
+// validate_structure is the real gate, this just avoids the wasted request.
+async function pickImageFile(file: File): Promise<ImageValue> {
+  if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+    throw new Error('Unsupported file type — use PNG, JPEG, GIF, or WebP.');
+  }
+  if (file.size > MAX_IMAGE_BYTES) {
+    throw new Error('Image is too large — max 5 MB.');
+  }
+  return readImageFile(file);
+}
+
+function toDataUri(image: ImageValue | null | undefined): string | null {
+  return image ? `data:${image.contentType};base64,${image.data}` : null;
+}
+
+// Renders one config.options[] item for the read-only question list — either its text, or a
+// small thumbnail, whichever the item is. Also tolerates a plain string (a pre-T8 row).
+function OptionPreview({ item }: { item: unknown }) {
+  if (typeof item === 'string') return <>{item}</>;
+  const raw = item as { type?: string; value?: string; data?: string; contentType?: string } | undefined;
+  if (raw?.type === 'image' && raw.data && raw.contentType) {
+    return <img src={`data:${raw.contentType};base64,${raw.data}`} alt="" className="h-6 w-6 rounded border border-slate-600 object-cover inline-block align-middle" />;
+  }
+  return <>{raw?.value ?? ''}</>;
+}
+
 // ---- helpers for building config/answer_data per type ----
 
-interface McOption { text: string; points: number }
+interface McOption {
+  kind: 'text' | 'image';
+  text: string;
+  image: ImageValue | null;
+  points: number;
+}
+
+function optionToConfigItem(o: McOption): Record<string, unknown> {
+  return o.kind === 'image' && o.image
+    ? { type: 'image', data: o.image.data, contentType: o.image.contentType }
+    : { type: 'text', value: o.text };
+}
+
+// Reads one config.options[] item back into form state. Also tolerates a plain string — an
+// existing row saved before this feature shipped, not yet re-saved through this editor.
+function configItemToOption(item: unknown, points: number): McOption {
+  if (typeof item === 'string') {
+    return { kind: 'text', text: item, image: null, points };
+  }
+  const raw = item as { type?: string; value?: string; data?: string; contentType?: string } | undefined;
+  if (raw?.type === 'image' && raw.data && raw.contentType) {
+    return { kind: 'image', text: '', image: { data: raw.data, contentType: raw.contentType }, points };
+  }
+  return { kind: 'text', text: raw?.value ?? '', image: null, points };
+}
 
 function buildMcPayload(options: McOption[], _grading: GradingType) {
   return {
-    config: { options: options.map((o) => o.text) },
+    config: { options: options.map(optionToConfigItem) },
     answer_data: { answer_points: options.map((o) => o.points) },
   };
 }
@@ -49,7 +130,7 @@ function buildTfPayload(truePoints: number, falsePoints: number) {
 
 function buildMsPayload(options: McOption[]) {
   return {
-    config: { options: options.map((o) => o.text) },
+    config: { options: options.map(optionToConfigItem) },
     answer_data: { answer_points: options.map((o) => o.points) },
   };
 }
@@ -73,6 +154,7 @@ interface FormState {
   type: QuestionType;
   grading: GradingType;
   prompt: string;
+  promptImage: ImageValue | null;
   timeLimitSeconds: number;
   pointsValue: number;
   // multiple_choice
@@ -86,7 +168,7 @@ interface FormState {
   // multi_select
   msOptions: McOption[];
   // click_region
-  clickImageUrl: string;
+  clickImage: ImageValue | null;
   clickTargetX: number;
   clickTargetY: number;
   clickFullRadius: number;
@@ -100,19 +182,22 @@ interface FormState {
   numericPartialRatio: number;
 }
 
+const emptyTextOption = (points: number): McOption => ({ kind: 'text', text: '', image: null, points });
+
 const defaultForm = (): FormState => ({
   type: 'multiple_choice',
   grading: 'ACCURACY',
   prompt: '',
+  promptImage: null,
   timeLimitSeconds: 30,
   pointsValue: 1,
-  mcOptions: [{ text: '', points: 1 }, { text: '', points: 0 }],
+  mcOptions: [emptyTextOption(1), emptyTextOption(0)],
   tfTruePoints: 1,
   tfFalsePoints: 0,
   fibAnswers: [{ text: '', points: 1 }],
   fibEditDistance: 0,
-  msOptions: [{ text: '', points: 1 }, { text: '', points: 1 }],
-  clickImageUrl: '',
+  msOptions: [emptyTextOption(1), emptyTextOption(1)],
+  clickImage: null,
   clickTargetX: 0.5,
   clickTargetY: 0.5,
   clickFullRadius: 0.03,
@@ -133,11 +218,12 @@ function questionToForm(q: Question): FormState {
     prompt: q.prompt,
     timeLimitSeconds: q.time_limit_seconds,
     pointsValue: q.points_value,
+    promptImage: q.prompt_image,
   };
   if (q.type === 'multiple_choice') {
-    const opts = (q.config['options'] as string[]) ?? [];
+    const opts = (q.config['options'] as unknown[]) ?? [];
     const pts = (q.answer_data['answer_points'] as number[]) ?? [];
-    base.mcOptions = opts.map((text, i) => ({ text, points: pts[i] ?? 0 }));
+    base.mcOptions = opts.map((item, i) => configItemToOption(item, pts[i] ?? 0));
   } else if (q.type === 'true_false') {
     const ap = q.answer_data['answer_points'] as { true: number; false: number } | undefined;
     base.tfTruePoints = ap?.true ?? 1;
@@ -150,13 +236,13 @@ function questionToForm(q: Question): FormState {
       : [{ text: '', points: 1 }];
     base.fibEditDistance = (q.answer_data['editDistance'] as number) ?? 0;
   } else if (q.type === 'multi_select') {
-    const opts = (q.config['options'] as string[]) ?? [];
+    const opts = (q.config['options'] as unknown[]) ?? [];
     const pts = (q.answer_data['answer_points'] as number[]) ?? [];
     base.msOptions = opts.length
-      ? opts.map((text, i) => ({ text, points: pts[i] ?? 1 }))
-      : [{ text: '', points: 1 }, { text: '', points: 1 }];
+      ? opts.map((item, i) => configItemToOption(item, pts[i] ?? 1))
+      : [emptyTextOption(1), emptyTextOption(1)];
   } else if (q.type === 'click_region') {
-    base.clickImageUrl = (q.config['imageUrl'] as string) ?? '';
+    base.clickImage = (q.config['image'] as ImageValue | undefined) ?? null;
     const target = q.answer_data['target'] as { x: number; y: number } | undefined;
     base.clickTargetX = target?.x ?? 0.5;
     base.clickTargetY = target?.y ?? 0.5;
@@ -173,11 +259,19 @@ function questionToForm(q: Question): FormState {
   return base;
 }
 
+function isOptionFilled(o: McOption): boolean {
+  return o.kind === 'image' ? o.image !== null : o.text.trim() !== '';
+}
+
 function formToPayload(form: FormState) {
   let config: Record<string, unknown> = {};
   let answer_data: Record<string, unknown> = {};
   if (form.type === 'multiple_choice') {
-    const p = buildMcPayload(form.mcOptions, form.grading);
+    // Filter blanks like multi_select already does (isOptionFilled below) — T8's new per-item
+    // shape check hard-rejects an empty text option server-side, where pre-T8 it was silently
+    // accepted; the default new-question form starts with two blank options, so saving it
+    // untouched would otherwise 422 with a raw "options[0] must have a non-empty value" error.
+    const p = buildMcPayload(form.mcOptions.filter(isOptionFilled), form.grading);
     config = p.config;
     answer_data = p.answer_data;
   } else if (form.type === 'true_false') {
@@ -185,11 +279,11 @@ function formToPayload(form: FormState) {
     config = p.config;
     answer_data = p.answer_data;
   } else if (form.type === 'multi_select') {
-    const p = buildMsPayload(form.msOptions.filter((o) => o.text.trim()));
+    const p = buildMsPayload(form.msOptions.filter(isOptionFilled));
     config = p.config;
     answer_data = p.answer_data;
   } else if (form.type === 'click_region') {
-    config = { imageUrl: form.clickImageUrl };
+    config = form.clickImage ? { image: form.clickImage } : {};
     answer_data =
       form.grading === 'ACCURACY'
         ? {
@@ -233,6 +327,7 @@ function formToPayload(form: FormState) {
     type: form.type,
     grading_type: form.grading,
     prompt: form.prompt,
+    prompt_image: form.promptImage,
     config,
     answer_data,
     time_limit_seconds: form.timeLimitSeconds,
@@ -241,40 +336,30 @@ function formToPayload(form: FormState) {
 }
 
 function ClickRegionPicker({
-  imageUrl,
+  image,
   x,
   y,
   onPick,
 }: {
-  imageUrl: string;
+  image: ImageValue | null;
   x: number;
   y: number;
   onPick: (x: number, y: number) => void;
 }) {
-  // Debounce what's actually rendered/loaded: without this, typing the URL out character by
-  // character (rather than pasting it) would attempt to load — and fail on — every incomplete
-  // intermediate string, flickering the error message on each keystroke.
-  const [debouncedUrl, setDebouncedUrl] = useState(imageUrl);
   const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedUrl(imageUrl), 400);
-    return () => clearTimeout(timer);
-  }, [imageUrl]);
+  const dataUri = toDataUri(image);
 
   useEffect(() => {
     setFailed(false);
-  }, [debouncedUrl]);
+  }, [dataUri]);
 
-  if (!debouncedUrl) {
-    return <p className="text-slate-500 text-xs">Enter an image URL to place the target.</p>;
+  if (!dataUri) {
+    return <p className="text-slate-500 text-xs">Upload an image to place the target.</p>;
   }
   if (failed) {
     return (
       <p className="text-red-400 text-xs">
-        This URL is blocked or couldn't be loaded — please choose another image (e.g. avoid
-        sites with hotlink/bot protection; a plain image host or something like placehold.co
-        tends to work).{' '}
+        This image couldn't be loaded — please choose another file.{' '}
         <button
           type="button"
           onClick={() => setFailed(false)}
@@ -294,7 +379,7 @@ function ClickRegionPicker({
   return (
     <div className="relative inline-block max-w-full">
       <img
-        src={debouncedUrl}
+        src={dataUri}
         onClick={handleClick}
         onError={() => setFailed(true)}
         className="max-w-full rounded-lg border border-slate-600 cursor-crosshair"
@@ -304,6 +389,72 @@ function ClickRegionPicker({
         className="absolute w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-red-500 border-2 border-white pointer-events-none"
         style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
       />
+    </div>
+  );
+}
+
+// Shared by the multiple_choice and multi_select option rows: a text/image toggle plus whichever
+// input the chosen kind needs. Points, delete and reorder stay per-block (mc/ms differ there).
+function OptionContentEditor({
+  option,
+  onChange,
+  fieldKey,
+  imageError,
+  onFile,
+}: {
+  option: McOption;
+  onChange: (next: McOption) => void;
+  fieldKey: string;
+  imageError: { field: string; message: string } | null;
+  onFile: (field: string, file: File | undefined, onSuccess: (img: ImageValue) => void) => void;
+}) {
+  return (
+    <div className="flex-1 min-w-0">
+      <div className="flex gap-2 items-center">
+        <div className="flex rounded-md border border-slate-600 overflow-hidden shrink-0">
+          <button
+            type="button"
+            onClick={() => onChange({ ...option, kind: 'text' })}
+            className={`px-2 py-1 text-xs ${option.kind === 'text' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400'}`}
+          >
+            Text
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange({ ...option, kind: 'image' })}
+            className={`px-2 py-1 text-xs ${option.kind === 'image' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400'}`}
+          >
+            Image
+          </button>
+        </div>
+        {option.kind === 'text' ? (
+          <Input
+            placeholder="Option text"
+            value={option.text}
+            onChange={(e) => onChange({ ...option, text: e.target.value })}
+            className="flex-1 text-sm"
+          />
+        ) : (
+          <div className="flex-1 flex items-center gap-2 min-w-0">
+            {option.image && (
+              <img
+                src={toDataUri(option.image) ?? undefined}
+                alt=""
+                className="h-8 w-8 rounded border border-slate-600 object-cover shrink-0"
+              />
+            )}
+            <input
+              type="file"
+              accept={ALLOWED_IMAGE_TYPES.join(',')}
+              onChange={(e) => onFile(fieldKey, e.target.files?.[0], (img) => onChange({ ...option, image: img }))}
+              className="text-xs text-slate-400 min-w-0"
+            />
+          </div>
+        )}
+      </div>
+      {imageError?.field === fieldKey && (
+        <p className="text-red-400 text-xs mt-1">{imageError.message}</p>
+      )}
     </div>
   );
 }
@@ -320,9 +471,21 @@ function QuestionForm({
   saving: boolean;
 }) {
   const [form, setForm] = useState<FormState>(initial);
+  const [imageError, setImageError] = useState<{ field: string; message: string } | null>(null);
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  async function handleImageFile(field: string, file: File | undefined, onSuccess: (img: ImageValue) => void) {
+    if (!file) return;
+    try {
+      const image = await pickImageFile(file);
+      setImageError(null);
+      onSuccess(image);
+    } catch (err) {
+      setImageError({ field, message: err instanceof Error ? err.message : 'Could not read file' });
+    }
   }
 
   return (
@@ -368,6 +531,29 @@ function QuestionForm({
           onChange={(e) => set('prompt', e.target.value)}
           required
         />
+        <div className="mt-2 flex items-center gap-3">
+          {form.promptImage && (
+            <img
+              src={toDataUri(form.promptImage) ?? undefined}
+              alt=""
+              className="h-12 w-12 rounded border border-slate-600 object-cover"
+            />
+          )}
+          <input
+            type="file"
+            accept={ALLOWED_IMAGE_TYPES.join(',')}
+            onChange={(e) => void handleImageFile('prompt', e.target.files?.[0], (img) => set('promptImage', img))}
+            className="text-xs text-slate-400"
+          />
+          {form.promptImage && (
+            <Button type="button" variant="ghost" size="sm" onClick={() => set('promptImage', null)}>
+              Remove
+            </Button>
+          )}
+        </div>
+        {imageError?.field === 'prompt' && (
+          <p className="text-red-400 text-xs mt-1">{imageError.message}</p>
+        )}
       </div>
 
       {/* Type-specific */}
@@ -384,15 +570,16 @@ function QuestionForm({
           <div className="space-y-2">
             {form.mcOptions.map((opt, i) => (
               <div key={i} className="flex gap-2 items-center">
-                <Input
-                  placeholder={`Option ${i + 1}`}
-                  value={opt.text}
-                  onChange={(e) => {
+                <OptionContentEditor
+                  option={opt}
+                  fieldKey={`mc-${i}`}
+                  imageError={imageError}
+                  onFile={handleImageFile}
+                  onChange={(next) => {
                     const opts = [...form.mcOptions];
-                    opts[i] = { ...opts[i], text: e.target.value };
+                    opts[i] = next;
                     set('mcOptions', opts);
                   }}
-                  className="flex-1 text-sm"
                 />
                 {form.grading === 'ACCURACY' && (
                   <Input
@@ -425,7 +612,7 @@ function QuestionForm({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => set('mcOptions', [...form.mcOptions, { text: '', points: 0 }])}
+              onClick={() => set('mcOptions', [...form.mcOptions, emptyTextOption(0)])}
             >
               <Plus size={12} className="mr-1" /> Add option
             </Button>
@@ -446,15 +633,16 @@ function QuestionForm({
           <div className="space-y-2">
             {form.msOptions.map((opt, i) => (
               <div key={i} className="flex gap-2 items-center">
-                <Input
-                  placeholder={`Option ${i + 1}`}
-                  value={opt.text}
-                  onChange={(e) => {
+                <OptionContentEditor
+                  option={opt}
+                  fieldKey={`ms-${i}`}
+                  imageError={imageError}
+                  onFile={handleImageFile}
+                  onChange={(next) => {
                     const opts = [...form.msOptions];
-                    opts[i] = { ...opts[i], text: e.target.value };
+                    opts[i] = next;
                     set('msOptions', opts);
                   }}
-                  className="flex-1 text-sm"
                 />
                 {form.grading === 'ACCURACY' && (
                   <Input
@@ -486,7 +674,7 @@ function QuestionForm({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => set('msOptions', [...form.msOptions, { text: '', points: 1 }])}
+              onClick={() => set('msOptions', [...form.msOptions, emptyTextOption(1)])}
             >
               <Plus size={12} className="mr-1" /> Add option
             </Button>
@@ -602,13 +790,25 @@ function QuestionForm({
       {form.type === 'click_region' && (
         <div className="space-y-3">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Image URL</label>
-            <Input
-              placeholder="https://…"
-              value={form.clickImageUrl}
-              onChange={(e) => set('clickImageUrl', e.target.value)}
-              className="text-sm"
-            />
+            <label className="block text-xs text-slate-400 mb-1">Image</label>
+            <div className="flex items-center gap-3">
+              {form.clickImage && (
+                <img
+                  src={toDataUri(form.clickImage) ?? undefined}
+                  alt=""
+                  className="h-12 w-12 rounded border border-slate-600 object-cover"
+                />
+              )}
+              <input
+                type="file"
+                accept={ALLOWED_IMAGE_TYPES.join(',')}
+                onChange={(e) => void handleImageFile('click', e.target.files?.[0], (img) => set('clickImage', img))}
+                className="text-xs text-slate-400"
+              />
+            </div>
+            {imageError?.field === 'click' && (
+              <p className="text-red-400 text-xs mt-1">{imageError.message}</p>
+            )}
           </div>
           {form.grading === 'ACCURACY' && (
             <>
@@ -617,7 +817,7 @@ function QuestionForm({
                   Click the image to place the target
                 </label>
                 <ClickRegionPicker
-                  imageUrl={form.clickImageUrl}
+                  image={form.clickImage}
                   x={form.clickTargetX}
                   y={form.clickTargetY}
                   onPick={(x, y) => {
@@ -980,17 +1180,24 @@ export default function QuestionEditorPage() {
                     <span className="text-slate-500 text-xs">{q.time_limit_seconds}s \u00b7 {q.points_value}pts</span>
                   </div>
                   <p className="text-slate-100 text-sm leading-relaxed">{q.prompt}</p>
+                  {q.prompt_image && (
+                    <img
+                      src={toDataUri(q.prompt_image) ?? undefined}
+                      alt=""
+                      className="mt-1 h-10 w-10 rounded border border-slate-600 object-cover"
+                    />
+                  )}
 
                   {q.type === 'multiple_choice' && (
                     <div className="mt-2 space-y-1">
-                      {((q.config['options'] as string[]) ?? []).map((opt, oi) => {
+                      {((q.config['options'] as unknown[]) ?? []).map((opt, oi) => {
                         const pts = ((q.answer_data['answer_points'] as number[]) ?? [])[oi] ?? 0;
                         return (
                           <div key={oi} className="flex items-center gap-2 text-xs">
                             <span className={pts > 0 ? 'text-green-400' : 'text-slate-500'}>
                               {pts > 0 ? '\u2713' : '\u25cb'}
                             </span>
-                            <span className={pts > 0 ? 'text-slate-200' : 'text-slate-400'}>{opt}</span>
+                            <span className={pts > 0 ? 'text-slate-200' : 'text-slate-400'}><OptionPreview item={opt} /></span>
                             {pts > 0 && <span className="text-slate-500">({pts}pts)</span>}
                           </div>
                         );
@@ -1022,7 +1229,7 @@ export default function QuestionEditorPage() {
 
                   {q.type === 'multi_select' && (
                     <div className="mt-2 space-y-1">
-                      {((q.config['options'] as string[]) ?? []).map((opt, oi) => {
+                      {((q.config['options'] as unknown[]) ?? []).map((opt, oi) => {
                         const pts = ((q.answer_data['answer_points'] as number[]) ?? [])[oi] ?? 0;
                         const isCorrect = pts > 0;
                         return (
@@ -1030,7 +1237,7 @@ export default function QuestionEditorPage() {
                             <span className={isCorrect ? 'text-green-400' : pts < 0 ? 'text-red-400' : 'text-slate-500'}>
                               {isCorrect ? '\u2713' : pts < 0 ? '\u2212' : '\u25cb'}
                             </span>
-                            <span className={isCorrect ? 'text-slate-200' : 'text-slate-400'}>{opt}</span>
+                            <span className={isCorrect ? 'text-slate-200' : 'text-slate-400'}><OptionPreview item={opt} /></span>
                             {pts !== 0 && <span className="text-slate-500">({pts > 0 ? '+' : ''}{pts}pts)</span>}
                           </div>
                         );
@@ -1039,13 +1246,13 @@ export default function QuestionEditorPage() {
                   )}
 
                   {q.type === 'click_region' && (() => {
-                    const imageUrl = q.config['imageUrl'] as string | undefined;
+                    const image = q.config['image'] as ImageValue | undefined;
                     const target = q.answer_data['target'] as { x: number; y: number } | undefined;
                     return (
                       <div className="mt-2">
-                        {imageUrl ? (
+                        {image ? (
                           <div className="relative inline-block w-32">
-                            <img src={imageUrl} className="w-32 rounded border border-slate-600" alt="" />
+                            <img src={toDataUri(image) ?? undefined} className="w-32 rounded border border-slate-600" alt="" />
                             {target && (
                               <div
                                 className="absolute w-2.5 h-2.5 -ml-[5px] -mt-[5px] rounded-full bg-red-500 border border-white pointer-events-none"
@@ -1054,7 +1261,7 @@ export default function QuestionEditorPage() {
                             )}
                           </div>
                         ) : (
-                          <span className="text-xs text-slate-500">No image URL set</span>
+                          <span className="text-xs text-slate-500">No image set</span>
                         )}
                       </div>
                     );

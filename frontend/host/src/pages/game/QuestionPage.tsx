@@ -73,9 +73,18 @@ export default function QuestionPage() {
       </div>
 
       {!questionLocked && (
-        <h2 className="text-4xl font-bold text-slate-100 text-center max-w-3xl leading-tight">
-          {currentQuestion.prompt}
-        </h2>
+        <div className="text-center max-w-3xl">
+          <h2 className="text-4xl font-bold text-slate-100 leading-tight">
+            {currentQuestion.prompt}
+          </h2>
+          {currentQuestion.promptImage && (
+            <img
+              src={`data:${currentQuestion.promptImage.contentType};base64,${currentQuestion.promptImage.data}`}
+              alt=""
+              className="mt-4 max-h-72 max-w-full mx-auto rounded-2xl border border-slate-700 object-contain"
+            />
+          )}
+        </div>
       )}
 
       <div className="text-slate-300 text-xl">

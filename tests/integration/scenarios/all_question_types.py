@@ -9,7 +9,16 @@ Adding a new question type:
 """
 from __future__ import annotations
 
+import base64
+
 from ..engine.scoring import GameScenario, PlayerScript, QuestionSpec
+
+# A tiny, valid image for click_region's config.image — real question creation (not import)
+# requires the {data, contentType} shape; the legacy imageUrl string only survives import.
+_TEST_IMAGE = {
+    "data": base64.b64encode(b"fake-image-bytes").decode(),
+    "contentType": "image/png",
+}
 
 # ---------------------------------------------------------------------------
 # Reusable question specs — multiple_choice and true_false
@@ -20,7 +29,12 @@ MC_ACCURACY = QuestionSpec(
     type="multiple_choice",
     grading_type="ACCURACY",
     prompt="Which planet is closest to the Sun?",
-    config={"options": ["Venus", "Mercury", "Mars", "Earth"]},
+    config={"options": [
+        {"type": "text", "value": "Venus"},
+        {"type": "text", "value": "Mercury"},
+        {"type": "text", "value": "Mars"},
+        {"type": "text", "value": "Earth"},
+    ]},
     answer_data={"answer_points": [0, 1000, 0, 0]},
     points_value=1000,
 )
@@ -30,7 +44,11 @@ MC_COMPLETENESS = QuestionSpec(
     type="multiple_choice",
     grading_type="COMPLETENESS",
     prompt="Which of these is your favourite colour?",
-    config={"options": ["Red", "Blue", "Green"]},
+    config={"options": [
+        {"type": "text", "value": "Red"},
+        {"type": "text", "value": "Blue"},
+        {"type": "text", "value": "Green"},
+    ]},
     answer_data={"answer_points": [1000, 1000, 1000]},
     points_value=1000,
 )
@@ -71,9 +89,11 @@ MC_MANY_OPTIONS = QuestionSpec(
     grading_type="ACCURACY",
     prompt="Which country has the largest land area?",
     config={"options": [
-        "Canada", "Russia", "China", "USA",
-        "Brazil", "Australia", "India", "Argentina",
-        "Kazakhstan", "Algeria",
+        {"type": "text", "value": v} for v in (
+            "Canada", "Russia", "China", "USA",
+            "Brazil", "Australia", "India", "Argentina",
+            "Kazakhstan", "Algeria",
+        )
     ]},
     # Russia (index 1) is correct
     answer_data={"answer_points": [0, 1000, 0, 0, 0, 0, 0, 0, 0, 0]},
@@ -150,7 +170,7 @@ CLICK_ACCURACY = QuestionSpec(
     type="click_region",
     grading_type="ACCURACY",
     prompt="Click on Wisconsin.",
-    config={"imageUrl": "https://example.com/us-map.png"},
+    config={"image": dict(_TEST_IMAGE)},
     answer_data={
         "target": {"x": 0.42, "y": 0.3},
         "fullCreditRadius": 0.03,
@@ -165,7 +185,7 @@ CLICK_COMPLETENESS = QuestionSpec(
     type="click_region",
     grading_type="COMPLETENESS",
     prompt="Click anywhere on the map that looks interesting to you.",
-    config={"imageUrl": "https://example.com/us-map.png"},
+    config={"image": dict(_TEST_IMAGE)},
     answer_data={},
     points_value=1000,
 )
@@ -178,7 +198,12 @@ MS_ACCURACY = QuestionSpec(
     type="multi_select",
     grading_type="ACCURACY",
     prompt="Which of these are prime numbers? Select all that apply.",
-    config={"options": ["4", "7", "9", "11"]},
+    config={"options": [
+        {"type": "text", "value": "4"},
+        {"type": "text", "value": "7"},
+        {"type": "text", "value": "9"},
+        {"type": "text", "value": "11"},
+    ]},
     answer_data={"answer_points": [-1000, 1000, -1000, 1000]},
     points_value=2000,
 )

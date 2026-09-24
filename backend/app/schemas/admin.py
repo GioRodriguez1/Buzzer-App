@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 from datetime import datetime
 
 from pydantic import (
@@ -7,9 +9,46 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
+
+# ---------------------------------------------------------------------------
+# Embedded image shape, shared by config.options[].image, config.image
+# (click_region) and prompt_image: {data: <raw base64 str>, contentType: <mime>}.
+# `data` is never a `data:` URI — contentType is the only place the MIME type
+# lives, so there's no second, URI-embedded copy that could disagree with it.
+# ---------------------------------------------------------------------------
+
+_ALLOWED_IMAGE_CONTENT_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+_MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
+# Base64 encodes 3 bytes as 4 characters, so a string longer than this can never decode to
+# <= _MAX_IMAGE_BYTES — reject it on that cheap length check before spending a large allocation
+# on a b64decode call just to learn the same thing. (The real, exact check stays below; this is
+# only an early-exit upper bound, not a replacement for it.)
+_MAX_IMAGE_BASE64_CHARS = ((_MAX_IMAGE_BYTES + 2) // 3) * 4
+
+
+def _validate_image_dict(image: object, label: str) -> None:
+    if not isinstance(image, dict):
+        raise ValueError(f"{label} must be an object with 'data' and 'contentType'")
+    data = image.get("data")
+    content_type = image.get("contentType")
+    if not isinstance(data, str) or not data:
+        raise ValueError(f"{label}.data must be a non-empty base64 string")
+    if content_type not in _ALLOWED_IMAGE_CONTENT_TYPES:
+        raise ValueError(
+            f"{label}.contentType must be one of {sorted(_ALLOWED_IMAGE_CONTENT_TYPES)}"
+        )
+    if len(data) > _MAX_IMAGE_BASE64_CHARS:
+        raise ValueError(f"{label} exceeds the maximum size of {_MAX_IMAGE_BYTES} bytes")
+    try:
+        decoded_length = len(base64.b64decode(data, validate=True))
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError(f"{label}.data is not valid base64") from exc
+    if decoded_length > _MAX_IMAGE_BYTES:
+        raise ValueError(f"{label} exceeds the maximum size of {_MAX_IMAGE_BYTES} bytes")
 
 
 # ---------------------------------------------------------------------------
@@ -121,6 +160,7 @@ class QuestionCreate(BaseModel):
     )
     grading_type: str = Field(..., pattern="^(ACCURACY|COMPLETENESS)$")
     prompt: str = Field(..., min_length=1, max_length=2000)
+    prompt_image: dict | None = None
     config: dict = Field(default_factory=dict)
     answer_data: dict = Field(default_factory=dict)
     time_limit_seconds: int = Field(30, ge=2, le=300)
@@ -128,13 +168,27 @@ class QuestionCreate(BaseModel):
     order_index: int | None = Field(None, ge=0)
 
     @model_validator(mode="after")
-    def validate_structure(self) -> QuestionCreate:
-        if self.type == "multiple_choice":
+    def validate_structure(self, info: ValidationInfo) -> QuestionCreate:
+        if self.prompt_image is not None:
+            _validate_image_dict(self.prompt_image, "prompt_image")
+        if self.type in ("multiple_choice", "multi_select"):
             opts = self.config.get("options")
             if not isinstance(opts, list) or len(opts) < 2:
                 raise ValueError(
-                    "multiple_choice config must have 'options' list with at least 2 items"
+                    f"{self.type} config must have 'options' list with at least 2 items"
                 )
+            for i, item in enumerate(opts):
+                if not isinstance(item, dict) or "type" not in item:
+                    raise ValueError(f"options[{i}] must have a 'type' field")
+                if item["type"] == "text":
+                    if not isinstance(item.get("value"), str) or not item["value"]:
+                        raise ValueError(f"options[{i}] of type 'text' must have a non-empty 'value'")
+                elif item["type"] == "image":
+                    _validate_image_dict(item, f"options[{i}]")
+                else:
+                    raise ValueError(f"options[{i}].type must be 'text' or 'image'")
+        if self.type == "multiple_choice":
+            opts = self.config.get("options")
             if self.grading_type == "ACCURACY":
                 pts = self.answer_data.get("answer_points")
                 if not isinstance(pts, list) or len(pts) != len(opts):
@@ -171,10 +225,6 @@ class QuestionCreate(BaseModel):
                 raise ValueError("editDistance must be a non-negative integer")
         if self.type == "multi_select":
             opts = self.config.get("options")
-            if not isinstance(opts, list) or len(opts) < 2:
-                raise ValueError(
-                    "multi_select config must have 'options' list with at least 2 items"
-                )
             if self.grading_type == "ACCURACY":
                 pts = self.answer_data.get("answer_points")
                 if not isinstance(pts, list) or len(pts) != len(opts):
@@ -184,10 +234,16 @@ class QuestionCreate(BaseModel):
                 if any(not isinstance(p, (int, float)) for p in pts):
                     raise ValueError("answer_points values must be numbers")
         if self.type == "click_region":
-            image_url = self.config.get("imageUrl")
-            if not isinstance(image_url, str) or not image_url.strip():
+            image = self.config.get("image")
+            legacy_url = self.config.get("imageUrl")
+            importing = bool((info.context or {}).get("import"))
+            if image is not None:
+                _validate_image_dict(image, "config.image")
+            elif importing and isinstance(legacy_url, str) and legacy_url.strip():
+                pass  # legacy v1 sample_games.json question — no image yet, import anyway
+            else:
                 raise ValueError(
-                    "click_region config must have a non-empty 'imageUrl' string"
+                    "click_region config must have an 'image' object with 'data' and 'contentType'"
                 )
             if self.grading_type == "ACCURACY":
                 target = self.answer_data.get("target")
@@ -243,6 +299,7 @@ class QuestionUpdate(BaseModel):
     )
     grading_type: str | None = Field(None, pattern="^(ACCURACY|COMPLETENESS)$")
     prompt: str | None = Field(None, min_length=1, max_length=2000)
+    prompt_image: dict | None = None
     config: dict | None = None
     answer_data: dict | None = None
     time_limit_seconds: int | None = Field(None, ge=2, le=300)
@@ -257,6 +314,7 @@ class QuestionResponse(BaseModel):
     type: str
     grading_type: str
     prompt: str
+    prompt_image: dict | None
     config: dict
     answer_data: dict
     time_limit_seconds: int

@@ -19,7 +19,12 @@ MC_ACCURACY = QuestionSpec(
     type="multiple_choice",
     grading_type="ACCURACY",
     prompt="What is the capital of France?",
-    config={"options": ["Berlin", "Paris", "Rome", "Madrid"]},
+    config={"options": [
+        {"type": "text", "value": "Berlin"},
+        {"type": "text", "value": "Paris"},
+        {"type": "text", "value": "Rome"},
+        {"type": "text", "value": "Madrid"},
+    ]},
     answer_data={"answer_points": [0, 1000, 0, 0]},
     points_value=1000,
 )

@@ -1,16 +1,26 @@
 import { useGame } from './GameLayout';
+import type { OptionItem } from '../../types/game';
+
+// options[i] is text-or-image (or, for a question saved before T8 and never re-edited, a plain
+// string); this function returns plain text for a one-line summary, so an image option gets a
+// placeholder rather than an actual thumbnail here.
+function optionText(opt: OptionItem | undefined): string {
+  if (opt === undefined) return '';
+  if (typeof opt === 'string') return opt;
+  return opt.type === 'image' ? '📷 image' : opt.value;
+}
 
 function describeAnswer(
   lastAnswerData: Record<string, unknown> | null,
   type: string,
-  options: string[] | undefined,
+  options: OptionItem[] | undefined,
   unit: string | undefined,
 ): string | null {
   if (!lastAnswerData) return null;
   if (type === 'multiple_choice') {
     const idx = lastAnswerData.selectedIndex;
     if (typeof idx === 'number' && options && options[idx] !== undefined) {
-      return `${String.fromCharCode(65 + idx)} — ${options[idx]}`;
+      return `${String.fromCharCode(65 + idx)} — ${optionText(options[idx])}`;
     }
   }
   if (type === 'true_false') {

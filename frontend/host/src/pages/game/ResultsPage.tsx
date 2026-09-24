@@ -2,12 +2,26 @@ import { useEffect, useState } from 'react';
 import { useGame } from './GameLayout';
 import { Button } from '../../components/ui/button';
 import { buildBuckets } from './GameOverPage';
-import type { AnswerReveal } from '../../types/game';
+import type { AnswerReveal, ImageValue, OptionItem } from '../../types/game';
 
 const RESULTS_DISPLAY_SECONDS = 10;
 
 function optionLabel(i: number): string {
   return String.fromCharCode(65 + i);
+}
+
+function toDataUri(image: ImageValue): string {
+  return `data:${image.contentType};base64,${image.data}`;
+}
+
+// Renders one option's content for a bar's label: its text, its thumbnail, or (a question saved
+// before T8 and never re-edited) a plain string.
+function OptionBarContent({ opt }: { opt: OptionItem }) {
+  if (typeof opt === 'string') return <>{opt}</>;
+  if (opt.type === 'image') {
+    return <img src={toDataUri(opt)} alt="" className="h-8 w-8 rounded object-cover inline-block align-middle" />;
+  }
+  return <>{opt.value}</>;
 }
 
 // ---------------------------------------------------------------------------
@@ -113,7 +127,7 @@ function WordCloud({ distribution, answerReveal, totalAnswered, totalPlayers }: 
 // ---------------------------------------------------------------------------
 
 interface BarChartProps {
-  bars: { label: string; count: number; correct: boolean | null }[];
+  bars: { letter: string; content: React.ReactNode | null; count: number; correct: boolean | null }[];
   totalAnswered: number;
   totalPlayers: number;
 }
@@ -135,8 +149,13 @@ function AnswerBarChart({ bars, totalAnswered, totalPlayers }: BarChartProps) {
         return (
           <div key={i} className="flex items-center gap-3">
             <span className="text-slate-300 font-bold font-mono w-8 text-right shrink-0">
-              {bar.label}
+              {bar.letter}
             </span>
+            {bar.content !== null && (
+              <span className="text-slate-300 font-semibold shrink-0 max-w-[8rem] truncate flex items-center">
+                {bar.content}
+              </span>
+            )}
             <div className="flex-1 bg-slate-800 rounded-full h-10 overflow-hidden">
               <div
                 className={`h-full rounded-full flex items-center justify-end pr-3 transition-all duration-500 ${barColor}`}
@@ -167,12 +186,13 @@ function AnswerBarChart({ bars, totalAnswered, totalPlayers }: BarChartProps) {
 function buildBars(
   reveal: AnswerReveal,
   distribution: Record<string, number>,
-  options: string[] | undefined,
+  options: OptionItem[] | undefined,
 ): BarChartProps['bars'] {
   if (reveal.type === 'multiple_choice') {
     const opts = options ?? [];
     return opts.map((opt, i) => ({
-      label: `${optionLabel(i)}  ${opt}`,
+      letter: optionLabel(i),
+      content: <OptionBarContent opt={opt} />,
       count: distribution[String(i)] ?? 0,
       correct: reveal.correctIndices.includes(i),
     }));
@@ -181,7 +201,8 @@ function buildBars(
   if (reveal.type === 'multi_select') {
     const opts = options ?? [];
     return opts.map((opt, i) => ({
-      label: `${optionLabel(i)}  ${opt}`,
+      letter: optionLabel(i),
+      content: <OptionBarContent opt={opt} />,
       count: distribution[String(i)] ?? 0,
       correct: (reveal.answerPoints[i] ?? 0) > 0,
     }));
@@ -189,15 +210,16 @@ function buildBars(
 
   if (reveal.type === 'true_false') {
     return [
-      { label: 'True', count: distribution['true'] ?? 0, correct: reveal.correctValue === true },
-      { label: 'False', count: distribution['false'] ?? 0, correct: reveal.correctValue === false },
+      { letter: 'True', content: null, count: distribution['true'] ?? 0, correct: reveal.correctValue === true },
+      { letter: 'False', content: null, count: distribution['false'] ?? 0, correct: reveal.correctValue === false },
     ];
   }
 
   // completeness (non-FITB) — no right/wrong
   if (options && options.length > 0) {
     return options.map((opt, i) => ({
-      label: `${optionLabel(i)}  ${opt}`,
+      letter: optionLabel(i),
+      content: <OptionBarContent opt={opt} />,
       count: distribution[String(i)] ?? 0,
       correct: null,
     }));
@@ -205,8 +227,8 @@ function buildBars(
 
   if ('true' in distribution || 'false' in distribution) {
     return [
-      { label: 'True', count: distribution['true'] ?? 0, correct: null },
-      { label: 'False', count: distribution['false'] ?? 0, correct: null },
+      { letter: 'True', content: null, count: distribution['true'] ?? 0, correct: null },
+      { letter: 'False', content: null, count: distribution['false'] ?? 0, correct: null },
     ];
   }
 
@@ -407,9 +429,9 @@ export default function ResultsPage() {
           totalAnswered={questionResults.totalAnswered}
           totalPlayers={questionResults.totalPlayers}
         />
-      ) : questionResults && isClickRegion && currentQuestion?.config.imageUrl ? (
+      ) : questionResults && isClickRegion && currentQuestion?.config.image ? (
         <ClickRegionHeatmap
-          imageUrl={currentQuestion.config.imageUrl}
+          imageUrl={toDataUri(currentQuestion.config.image)}
           distribution={questionResults.answerDistribution}
         />
       ) : questionResults ? (

@@ -22,7 +22,7 @@ class QuestionSpec:
                          # 'multi_select' | 'click_region' | 'numeric_estimate'
     grading_type: str   # 'ACCURACY' | 'COMPLETENESS'
     prompt: str
-    config: dict        # e.g. {"options": ["A", "B", "C"]}
+    config: dict        # e.g. {"options": [{"type": "text", "value": "A"}, ...]}
     answer_data: dict   # e.g. {"answer_points": [0, 1000, 0]}
     points_value: int = 1000
     time_limit_seconds: int = 30

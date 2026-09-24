@@ -1,7 +1,17 @@
 import { useNavigate } from 'react-router-dom';
 import { useGame } from './GameLayout';
 import { Button } from '../../components/ui/button';
-import type { AnswerReveal, HostQuestionSummaryItem } from '../../types/game';
+import type { AnswerReveal, HostQuestionSummaryItem, OptionItem } from '../../types/game';
+
+// Renders one option's content: its text, its thumbnail, or (a question saved before T8 and
+// never re-edited) a plain string.
+function OptionDisplay({ opt }: { opt: OptionItem }) {
+  if (typeof opt === 'string') return <>{opt}</>;
+  if (opt.type === 'image') {
+    return <img src={`data:${opt.contentType};base64,${opt.data}`} alt="" className="h-6 w-6 rounded object-cover inline-block align-middle" />;
+  }
+  return <>{opt.value}</>;
+}
 
 const TARGET_BUCKETS = 8;
 
@@ -147,7 +157,7 @@ function QuestionCard({ item, index }: { item: HostQuestionSummaryItem; index: n
             <div key={i} className="space-y-0.5">
               <div className="flex items-center gap-2 text-xs text-slate-400">
                 <span className={`font-bold ${correct ? 'text-green-400' : ''}`}>{optionLabel(i)}.</span>
-                <span className={correct ? 'text-green-300' : ''}>{opt}</span>
+                <span className={correct ? 'text-green-300' : ''}><OptionDisplay opt={opt} /></span>
               </div>
               <AnswerBar
                 label={optionLabel(i)}
