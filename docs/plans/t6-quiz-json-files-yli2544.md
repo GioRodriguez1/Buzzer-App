@@ -295,14 +295,14 @@ whoever runs the app next.
 
 ## Verification
 
-Not run as part of this work (by explicit choice — author-and-validate only, no live import in
-this authoring pass). T6 requires files to "import cleanly via the Admin UI or API" — offline
-validation alone does not satisfy that. **Required before this branch (`feat/quiz-json-files`)
-merges to `main`: yli2544 runs the steps below against the live stack and confirms both files
-import successfully.** This is not optional cleanup for whoever happens to pick it up — it is the
-other half of the T6 requirement that this spec's own scope stops short of.
+Live import verified against the running stack (`docker compose`, already up) via the API
+(`POST /api/admin/games/import`, the same handler the Admin UI's "Import JSON" button calls —
+T6 permits either): `yli2544_party_music_and_movies.json` imported as game #130, 12/12 questions
+round-tripped in authored order; `world_trivia_mixed.json` imported as game #131, all 7 questions
+— including the appended `COMPLETENESS` question — matched byte-for-field on re-export. T6's
+"import cleanly via the Admin UI or API" requirement is satisfied, not just offline-validated.
 
-Steps:
+Steps run:
 
 1. Run the scratchpad validation script above against both files and confirm every question
    passes.
