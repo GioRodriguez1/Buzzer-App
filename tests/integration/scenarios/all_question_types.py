@@ -7,6 +7,7 @@ Adding a new question type:
   2. Add a corresponding case to engine/scoring.py:compute_question_score().
   3. The test_game_flow parametrize picks it up automatically.
 """
+
 from __future__ import annotations
 
 import base64
@@ -29,12 +30,14 @@ MC_ACCURACY = QuestionSpec(
     type="multiple_choice",
     grading_type="ACCURACY",
     prompt="Which planet is closest to the Sun?",
-    config={"options": [
-        {"type": "text", "value": "Venus"},
-        {"type": "text", "value": "Mercury"},
-        {"type": "text", "value": "Mars"},
-        {"type": "text", "value": "Earth"},
-    ]},
+    config={
+        "options": [
+            {"type": "text", "value": "Venus"},
+            {"type": "text", "value": "Mercury"},
+            {"type": "text", "value": "Mars"},
+            {"type": "text", "value": "Earth"},
+        ]
+    },
     answer_data={"answer_points": [0, 1000, 0, 0]},
     points_value=1000,
 )
@@ -44,11 +47,13 @@ MC_COMPLETENESS = QuestionSpec(
     type="multiple_choice",
     grading_type="COMPLETENESS",
     prompt="Which of these is your favourite colour?",
-    config={"options": [
-        {"type": "text", "value": "Red"},
-        {"type": "text", "value": "Blue"},
-        {"type": "text", "value": "Green"},
-    ]},
+    config={
+        "options": [
+            {"type": "text", "value": "Red"},
+            {"type": "text", "value": "Blue"},
+            {"type": "text", "value": "Green"},
+        ]
+    },
     answer_data={"answer_points": [1000, 1000, 1000]},
     points_value=1000,
 )
@@ -88,13 +93,23 @@ MC_MANY_OPTIONS = QuestionSpec(
     type="multiple_choice",
     grading_type="ACCURACY",
     prompt="Which country has the largest land area?",
-    config={"options": [
-        {"type": "text", "value": v} for v in (
-            "Canada", "Russia", "China", "USA",
-            "Brazil", "Australia", "India", "Argentina",
-            "Kazakhstan", "Algeria",
-        )
-    ]},
+    config={
+        "options": [
+            {"type": "text", "value": v}
+            for v in (
+                "Canada",
+                "Russia",
+                "China",
+                "USA",
+                "Brazil",
+                "Australia",
+                "India",
+                "Argentina",
+                "Kazakhstan",
+                "Algeria",
+            )
+        ]
+    },
     # Russia (index 1) is correct
     answer_data={"answer_points": [0, 1000, 0, 0, 0, 0, 0, 0, 0, 0]},
     points_value=1000,
@@ -111,7 +126,11 @@ FITB_ACCURACY_EXACT = QuestionSpec(
     grading_type="ACCURACY",
     prompt="What chess piece can only move diagonally?",
     config={"maxLength": 30},
-    answer_data={"acceptedAnswers": ["bishop"], "answerPoints": [1000], "editDistance": 0},
+    answer_data={
+        "acceptedAnswers": ["bishop"],
+        "answerPoints": [1000],
+        "editDistance": 0,
+    },
     points_value=1000,
 )
 
@@ -122,7 +141,11 @@ FITB_ACCURACY_FUZZY = QuestionSpec(
     grading_type="ACCURACY",
     prompt="What is the name of the longest river in Africa?",
     config={"maxLength": 30},
-    answer_data={"acceptedAnswers": ["Nile", "the Nile"], "answerPoints": [1000, 1000], "editDistance": 1},
+    answer_data={
+        "acceptedAnswers": ["Nile", "the Nile"],
+        "answerPoints": [1000, 1000],
+        "editDistance": 1,
+    },
     points_value=1000,
 )
 
@@ -198,12 +221,14 @@ MS_ACCURACY = QuestionSpec(
     type="multi_select",
     grading_type="ACCURACY",
     prompt="Which of these are prime numbers? Select all that apply.",
-    config={"options": [
-        {"type": "text", "value": "4"},
-        {"type": "text", "value": "7"},
-        {"type": "text", "value": "9"},
-        {"type": "text", "value": "11"},
-    ]},
+    config={
+        "options": [
+            {"type": "text", "value": "4"},
+            {"type": "text", "value": "7"},
+            {"type": "text", "value": "9"},
+            {"type": "text", "value": "11"},
+        ]
+    },
     answer_data={"answer_points": [-1000, 1000, -1000, 1000]},
     points_value=2000,
 )
@@ -211,6 +236,7 @@ MS_ACCURACY = QuestionSpec(
 # ---------------------------------------------------------------------------
 # Player answer helpers
 # ---------------------------------------------------------------------------
+
 
 def _correct(q: QuestionSpec) -> dict:
     """Return the first correct answer for a question."""
@@ -317,34 +343,40 @@ ALL_TYPES = GameScenario(
     ],
     player_scripts=[
         # Player 0 — answers every question correctly / with any valid answer
-        PlayerScript(responses=[
-            _correct(MC_ACCURACY),
-            _any(MC_COMPLETENESS),
-            _correct(TF_ACCURACY_TRUE),
-            _correct(TF_ACCURACY_FALSE),
-            _any(TF_COMPLETENESS),
-            _correct(MC_MANY_OPTIONS),
-        ]),
+        PlayerScript(
+            responses=[
+                _correct(MC_ACCURACY),
+                _any(MC_COMPLETENESS),
+                _correct(TF_ACCURACY_TRUE),
+                _correct(TF_ACCURACY_FALSE),
+                _any(TF_COMPLETENESS),
+                _correct(MC_MANY_OPTIONS),
+            ]
+        ),
         # Player 1 — answers every question wrong (COMPLETENESS still earns pts)
-        PlayerScript(responses=[
-            _wrong(MC_ACCURACY),
-            _any(MC_COMPLETENESS),    # wrong answer still earns on COMPLETENESS
-            _wrong(TF_ACCURACY_TRUE),
-            _wrong(TF_ACCURACY_FALSE),
-            _any(TF_COMPLETENESS),
-            _wrong(MC_MANY_OPTIONS),
-        ]),
+        PlayerScript(
+            responses=[
+                _wrong(MC_ACCURACY),
+                _any(MC_COMPLETENESS),  # wrong answer still earns on COMPLETENESS
+                _wrong(TF_ACCURACY_TRUE),
+                _wrong(TF_ACCURACY_FALSE),
+                _any(TF_COMPLETENESS),
+                _wrong(MC_MANY_OPTIONS),
+            ]
+        ),
         # Player 2 — skips every question
         PlayerScript(responses=[None, None, None, None, None, None]),
         # Player 3 — mixed: some correct, some wrong, some skipped
-        PlayerScript(responses=[
-            _correct(MC_ACCURACY),      # correct
-            None,                        # skip COMPLETENESS
-            _wrong(TF_ACCURACY_TRUE),   # wrong
-            None,                        # skip ACCURACY
-            _any(TF_COMPLETENESS),      # answered
-            _correct(MC_MANY_OPTIONS),  # correct
-        ]),
+        PlayerScript(
+            responses=[
+                _correct(MC_ACCURACY),  # correct
+                None,  # skip COMPLETENESS
+                _wrong(TF_ACCURACY_TRUE),  # wrong
+                None,  # skip ACCURACY
+                _any(TF_COMPLETENESS),  # answered
+                _correct(MC_MANY_OPTIONS),  # correct
+            ]
+        ),
     ],
 )
 
@@ -354,12 +386,14 @@ SINGLE_PLAYER = GameScenario(
     description="One player answers every question correctly. Simplest smoke test.",
     questions=[MC_ACCURACY, TF_ACCURACY_TRUE, TF_ACCURACY_FALSE, MC_COMPLETENESS],
     player_scripts=[
-        PlayerScript(responses=[
-            _correct(MC_ACCURACY),
-            _correct(TF_ACCURACY_TRUE),
-            _correct(TF_ACCURACY_FALSE),
-            _any(MC_COMPLETENESS),
-        ]),
+        PlayerScript(
+            responses=[
+                _correct(MC_ACCURACY),
+                _correct(TF_ACCURACY_TRUE),
+                _correct(TF_ACCURACY_FALSE),
+                _any(MC_COMPLETENESS),
+            ]
+        ),
     ],
 )
 
@@ -381,41 +415,46 @@ FITB_TYPES = GameScenario(
         #   Q1: "bishop"  → exact match → 1000 pts
         #   Q2: "Nile"    → exact match → 1000 pts
         #   Q3: "summer"  → COMPLETENESS → 1000 pts
-        PlayerScript(responses=[
-            {"text": "bishop"},
-            {"text": "Nile"},
-            {"text": "summer"},
-        ]),
-
+        PlayerScript(
+            responses=[
+                {"text": "bishop"},
+                {"text": "Nile"},
+                {"text": "summer"},
+            ]
+        ),
         # Player 1 — case-insensitive and within-edit-distance variations
         #   Q1: "BISHOP"  → case-normalised to "bishop" → exact match → 1000 pts
         #   Q2: "Nill"    → normalised "nill"; levenshtein("nill","nile")=1 ≤ 1 → 1000 pts
         #   Q3: "WINTER"  → COMPLETENESS, any text → 1000 pts
-        PlayerScript(responses=[
-            {"text": "BISHOP"},
-            {"text": "Nill"},
-            {"text": "WINTER"},
-        ]),
-
+        PlayerScript(
+            responses=[
+                {"text": "BISHOP"},
+                {"text": "Nill"},
+                {"text": "WINTER"},
+            ]
+        ),
         # Player 2 — whitespace-normalised correct, wrong on fuzzy, correct on completeness
         #   Q1: "  bishop  " → stripped to "bishop" → exact match → 1000 pts
         #   Q2: "Amazon"     → "amazon"; levenshtein("amazon","nile")=5 > 1 → 0 pts
         #   Q3: "pizza"      → COMPLETENESS → 1000 pts
-        PlayerScript(responses=[
-            {"text": "  bishop  "},
-            {"text": "Amazon"},
-            {"text": "pizza"},
-        ]),
-
+        PlayerScript(
+            responses=[
+                {"text": "  bishop  "},
+                {"text": "Amazon"},
+                {"text": "pizza"},
+            ]
+        ),
         # Player 3 — wrong answer on exact, skip on fuzzy, skip on completeness
         #   Q1: "rook"  → "rook"; levenshtein("rook","bishop")=5 > 0 → 0 pts
         #   Q2: None    → skip → 0 pts
         #   Q3: None    → skip → 0 pts (even COMPLETENESS scores 0 for no answer)
-        PlayerScript(responses=[
-            {"text": "rook"},
-            None,
-            None,
-        ]),
+        PlayerScript(
+            responses=[
+                {"text": "rook"},
+                None,
+                None,
+            ]
+        ),
     ],
 )
 
@@ -432,33 +471,45 @@ TIERED_TYPES = GameScenario(
         "for its pre-existing mislabeling bug). Four players: full credit, partial credit, "
         "miss, and skip."
     ),
-    questions=[NUM_ACCURACY, CLICK_ACCURACY, NUM_COMPLETENESS, CLICK_COMPLETENESS, MS_ACCURACY],
+    questions=[
+        NUM_ACCURACY,
+        CLICK_ACCURACY,
+        NUM_COMPLETENESS,
+        CLICK_COMPLETENESS,
+        MS_ACCURACY,
+    ],
     player_scripts=[
         # Player 0 — full credit on every ACCURACY question
-        PlayerScript(responses=[
-            _correct(NUM_ACCURACY),
-            _correct(CLICK_ACCURACY),
-            _any(NUM_COMPLETENESS),
-            _any(CLICK_COMPLETENESS),
-            _correct(MS_ACCURACY),
-        ]),
+        PlayerScript(
+            responses=[
+                _correct(NUM_ACCURACY),
+                _correct(CLICK_ACCURACY),
+                _any(NUM_COMPLETENESS),
+                _any(CLICK_COMPLETENESS),
+                _correct(MS_ACCURACY),
+            ]
+        ),
         # Player 1 — partial credit on the two tiered-distance questions; multi_select has no
         # partial-credit concept, so this player just answers it correctly too.
-        PlayerScript(responses=[
-            _partial(NUM_ACCURACY),
-            _partial(CLICK_ACCURACY),
-            _any(NUM_COMPLETENESS),
-            _any(CLICK_COMPLETENESS),
-            _correct(MS_ACCURACY),
-        ]),
+        PlayerScript(
+            responses=[
+                _partial(NUM_ACCURACY),
+                _partial(CLICK_ACCURACY),
+                _any(NUM_COMPLETENESS),
+                _any(CLICK_COMPLETENESS),
+                _correct(MS_ACCURACY),
+            ]
+        ),
         # Player 2 — miss on every ACCURACY question (COMPLETENESS still earns full points)
-        PlayerScript(responses=[
-            _wrong(NUM_ACCURACY),
-            _wrong(CLICK_ACCURACY),
-            _any(NUM_COMPLETENESS),
-            _any(CLICK_COMPLETENESS),
-            _wrong(MS_ACCURACY),
-        ]),
+        PlayerScript(
+            responses=[
+                _wrong(NUM_ACCURACY),
+                _wrong(CLICK_ACCURACY),
+                _any(NUM_COMPLETENESS),
+                _any(CLICK_COMPLETENESS),
+                _wrong(MS_ACCURACY),
+            ]
+        ),
         # Player 3 — skips everything
         PlayerScript(responses=[None, None, None, None, None]),
     ],

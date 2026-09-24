@@ -139,7 +139,12 @@ def _render_option_label(opt: object) -> str:
     shape option items now carry; also tolerates a plain string, from a question saved before
     T8 and never re-edited since. Base64's own charset has no HTML metacharacters, so embedding
     it directly in the src attribute needs no extra escaping."""
-    if isinstance(opt, dict) and opt.get("type") == "image" and opt.get("data") and opt.get("contentType"):
+    if (
+        isinstance(opt, dict)
+        and opt.get("type") == "image"
+        and opt.get("data")
+        and opt.get("contentType")
+    ):
         content_type = _esc(opt["contentType"])
         return (
             f'<img src="data:{content_type};base64,{opt["data"]}" '

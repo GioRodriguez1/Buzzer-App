@@ -141,12 +141,14 @@ async def main() -> None:
                 "type": "multiple_choice",
                 "grading_type": "ACCURACY",
                 "prompt": "Which number is largest?",
-                "config": {"options": [
-                    {"type": "text", "value": "1"},
-                    {"type": "text", "value": "2"},
-                    {"type": "text", "value": "3"},
-                    {"type": "text", "value": "42"},
-                ]},
+                "config": {
+                    "options": [
+                        {"type": "text", "value": "1"},
+                        {"type": "text", "value": "2"},
+                        {"type": "text", "value": "3"},
+                        {"type": "text", "value": "42"},
+                    ]
+                },
                 "answer_data": {"answer_points": [0, 0, 0, 1000]},
                 "time_limit_seconds": 30,
                 "points_value": 1000,

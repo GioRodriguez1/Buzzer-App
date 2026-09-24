@@ -4,9 +4,10 @@ Edge-case scenarios.
 TIMER_EXPIRY_* — require --fast (time_limit_seconds=2).  The test runner
 checks the `requires_fast` flag and skips these when --fast is not set.
 """
+
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from ..engine.scoring import GameScenario, PlayerScript, QuestionSpec
 
@@ -19,12 +20,14 @@ MC_ACCURACY = QuestionSpec(
     type="multiple_choice",
     grading_type="ACCURACY",
     prompt="What is the capital of France?",
-    config={"options": [
-        {"type": "text", "value": "Berlin"},
-        {"type": "text", "value": "Paris"},
-        {"type": "text", "value": "Rome"},
-        {"type": "text", "value": "Madrid"},
-    ]},
+    config={
+        "options": [
+            {"type": "text", "value": "Berlin"},
+            {"type": "text", "value": "Paris"},
+            {"type": "text", "value": "Rome"},
+            {"type": "text", "value": "Madrid"},
+        ]
+    },
     answer_data={"answer_points": [0, 1000, 0, 0]},
     points_value=1000,
 )
@@ -51,9 +54,11 @@ TF_COMPLETENESS = QuestionSpec(
 # Edge-case GameScenario subclass — adds requires_fast flag
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class EdgeScenario(GameScenario):
     """GameScenario extended with a flag for tests that need --fast mode."""
+
     requires_fast: bool = False
     uses_timer_expiry: bool = False
 
@@ -100,16 +105,20 @@ LATE_JOIN = EdgeScenario(
     ),
     questions=[MC_ACCURACY, TF_ACCURACY, TF_COMPLETENESS],
     player_scripts=[
-        PlayerScript(responses=[
-            {"selectedIndex": 1},   # correct
-            {"selectedValue": True}, # correct
-            {"selectedValue": False}, # any
-        ]),
-        PlayerScript(responses=[
-            None,                    # missed first question
-            {"selectedValue": True}, # correct
-            {"selectedValue": True}, # any
-        ]),
+        PlayerScript(
+            responses=[
+                {"selectedIndex": 1},  # correct
+                {"selectedValue": True},  # correct
+                {"selectedValue": False},  # any
+            ]
+        ),
+        PlayerScript(
+            responses=[
+                None,  # missed first question
+                {"selectedValue": True},  # correct
+                {"selectedValue": True},  # any
+            ]
+        ),
     ],
 )
 
@@ -148,11 +157,17 @@ TIMER_EXPIRY_PARTIAL = EdgeScenario(
     questions=[MC_ACCURACY],
     player_scripts=[
         PlayerScript(responses=[{"selectedIndex": 1}]),  # correct before timer
-        PlayerScript(responses=[None]),                   # timer fires before this player answers
+        PlayerScript(responses=[None]),  # timer fires before this player answers
     ],
     requires_fast=True,
     uses_timer_expiry=True,
 )
 
 
-SCENARIOS: list[EdgeScenario] = [ALL_SKIP, MINIMAL, LATE_JOIN, TIMER_EXPIRY, TIMER_EXPIRY_PARTIAL]
+SCENARIOS: list[EdgeScenario] = [
+    ALL_SKIP,
+    MINIMAL,
+    LATE_JOIN,
+    TIMER_EXPIRY,
+    TIMER_EXPIRY_PARTIAL,
+]

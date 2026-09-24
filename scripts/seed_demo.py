@@ -50,12 +50,14 @@ QUESTIONS = [
         "type": "multiple_choice",
         "grading_type": "ACCURACY",
         "prompt": "Which planet in our solar system has the most moons?",
-        "config": {"options": [
-            {"type": "text", "value": "Mars"},
-            {"type": "text", "value": "Jupiter"},
-            {"type": "text", "value": "Saturn"},
-            {"type": "text", "value": "Neptune"},
-        ]},
+        "config": {
+            "options": [
+                {"type": "text", "value": "Mars"},
+                {"type": "text", "value": "Jupiter"},
+                {"type": "text", "value": "Saturn"},
+                {"type": "text", "value": "Neptune"},
+            ]
+        },
         # Saturn (index 2) is correct — it holds the record at 146 moons.
         "answer_data": {"answer_points": [0, 0, 1, 0]},
         "points_value": 1,
@@ -77,12 +79,14 @@ QUESTIONS = [
         "type": "multiple_choice",
         "grading_type": "COMPLETENESS",
         "prompt": "What is your go-to comfort food? (Any answer earns a point!)",
-        "config": {"options": [
-            {"type": "text", "value": "Pizza"},
-            {"type": "text", "value": "Ice cream"},
-            {"type": "text", "value": "Tacos"},
-            {"type": "text", "value": "Mac and cheese"},
-        ]},
+        "config": {
+            "options": [
+                {"type": "text", "value": "Pizza"},
+                {"type": "text", "value": "Ice cream"},
+                {"type": "text", "value": "Tacos"},
+                {"type": "text", "value": "Mac and cheese"},
+            ]
+        },
         # All choices earn full points — this is a participation question.
         "answer_data": {},
         "points_value": 1,

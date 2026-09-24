@@ -42,13 +42,17 @@ def _validate_image_dict(image: object, label: str) -> None:
             f"{label}.contentType must be one of {sorted(_ALLOWED_IMAGE_CONTENT_TYPES)}"
         )
     if len(data) > _MAX_IMAGE_BASE64_CHARS:
-        raise ValueError(f"{label} exceeds the maximum size of {_MAX_IMAGE_BYTES} bytes")
+        raise ValueError(
+            f"{label} exceeds the maximum size of {_MAX_IMAGE_BYTES} bytes"
+        )
     try:
         decoded_length = len(base64.b64decode(data, validate=True))
     except (binascii.Error, ValueError) as exc:
         raise ValueError(f"{label}.data is not valid base64") from exc
     if decoded_length > _MAX_IMAGE_BYTES:
-        raise ValueError(f"{label} exceeds the maximum size of {_MAX_IMAGE_BYTES} bytes")
+        raise ValueError(
+            f"{label} exceeds the maximum size of {_MAX_IMAGE_BYTES} bytes"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -182,7 +186,9 @@ class QuestionCreate(BaseModel):
                     raise ValueError(f"options[{i}] must have a 'type' field")
                 if item["type"] == "text":
                     if not isinstance(item.get("value"), str) or not item["value"]:
-                        raise ValueError(f"options[{i}] of type 'text' must have a non-empty 'value'")
+                        raise ValueError(
+                            f"options[{i}] of type 'text' must have a non-empty 'value'"
+                        )
                 elif item["type"] == "image":
                     _validate_image_dict(item, f"options[{i}]")
                 else:

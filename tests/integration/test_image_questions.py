@@ -22,6 +22,7 @@ row, not just Pydantic validation in isolation:
   - a v1 sample_games.json-style file (legacy imageUrl, no image) still
     imports successfully
 """
+
 from __future__ import annotations
 
 import base64
@@ -41,13 +42,16 @@ _TEST_IMAGE = {
 }
 
 
-def _make_image(payload: bytes = b"fake-png-bytes", content_type: str = "image/png") -> dict:
+def _make_image(
+    payload: bytes = b"fake-png-bytes", content_type: str = "image/png"
+) -> dict:
     return {"data": base64.b64encode(payload).decode(), "contentType": content_type}
 
 
 # ---------------------------------------------------------------------------
 # Create — images round-trip unchanged
 # ---------------------------------------------------------------------------
+
 
 def test_prompt_image_round_trips(game_setup, base_url, admin_token):
     headers = _admin_headers(admin_token)
@@ -61,7 +65,9 @@ def test_prompt_image_round_trips(game_setup, base_url, admin_token):
     }
     r = httpx.post(
         f"{base_url}/api/admin/games/{game_setup['game_id']}/questions",
-        json=body, headers=headers, timeout=10.0,
+        json=body,
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 201, f"Create failed: {r.text}"
     created = r.json()
@@ -70,7 +76,8 @@ def test_prompt_image_round_trips(game_setup, base_url, admin_token):
     # Re-fetch through the list endpoint too — not just the create response.
     r = httpx.get(
         f"{base_url}/api/admin/games/{game_setup['game_id']}/questions",
-        headers=headers, timeout=10.0,
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 200
     fetched = next(q for q in r.json() if q["id"] == created["id"])
@@ -83,16 +90,20 @@ def test_multiple_choice_image_option_round_trips(game_setup, base_url, admin_to
         "type": "multiple_choice",
         "grading_type": "ACCURACY",
         "prompt": "Which flag is this?",
-        "config": {"options": [
-            {"type": "image", **_TEST_IMAGE},
-            {"type": "text", "value": "Not this one"},
-        ]},
+        "config": {
+            "options": [
+                {"type": "image", **_TEST_IMAGE},
+                {"type": "text", "value": "Not this one"},
+            ]
+        },
         "answer_data": {"answer_points": [1000, 0]},
         "points_value": 1000,
     }
     r = httpx.post(
         f"{base_url}/api/admin/games/{game_setup['game_id']}/questions",
-        json=body, headers=headers, timeout=10.0,
+        json=body,
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 201, f"Create failed: {r.text}"
     options = r.json()["config"]["options"]
@@ -113,7 +124,9 @@ def test_click_region_image_round_trips(game_setup, base_url, admin_token):
     }
     r = httpx.post(
         f"{base_url}/api/admin/games/{game_setup['game_id']}/questions",
-        json=body, headers=headers, timeout=10.0,
+        json=body,
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 201, f"Create failed: {r.text}"
     assert r.json()["config"]["image"] == _TEST_IMAGE
@@ -122,6 +135,7 @@ def test_click_region_image_round_trips(game_setup, base_url, admin_token):
 # ---------------------------------------------------------------------------
 # Create — rejections
 # ---------------------------------------------------------------------------
+
 
 def test_click_region_without_image_rejected(game_setup, base_url, admin_token):
     headers = _admin_headers(admin_token)
@@ -134,12 +148,16 @@ def test_click_region_without_image_rejected(game_setup, base_url, admin_token):
     }
     r = httpx.post(
         f"{base_url}/api/admin/games/{game_setup['game_id']}/questions",
-        json=body, headers=headers, timeout=10.0,
+        json=body,
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 422, f"Expected 422, got {r.status_code}: {r.text}"
 
 
-def test_click_region_legacy_image_url_rejected_outside_import(game_setup, base_url, admin_token):
+def test_click_region_legacy_image_url_rejected_outside_import(
+    game_setup, base_url, admin_token
+):
     """The legacy imageUrl shape is only accepted under import context — the normal create
     path (this test) must stay strict, or the "replace, don't keep" decision would be
     silently undermined."""
@@ -153,16 +171,25 @@ def test_click_region_legacy_image_url_rejected_outside_import(game_setup, base_
     }
     r = httpx.post(
         f"{base_url}/api/admin/games/{game_setup['game_id']}/questions",
-        json=body, headers=headers, timeout=10.0,
+        json=body,
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 422, f"Expected 422, got {r.status_code}: {r.text}"
 
 
-@pytest.mark.parametrize("bad_option", [
-    {"value": "missing type"},
-    {"type": "image", "data": "not-valid-base64!!!", "contentType": "image/png"},
-    {"type": "image", "data": base64.b64encode(b"x").decode(), "contentType": "image/svg+xml"},
-])
+@pytest.mark.parametrize(
+    "bad_option",
+    [
+        {"value": "missing type"},
+        {"type": "image", "data": "not-valid-base64!!!", "contentType": "image/png"},
+        {
+            "type": "image",
+            "data": base64.b64encode(b"x").decode(),
+            "contentType": "image/svg+xml",
+        },
+    ],
+)
 def test_malformed_option_item_rejected(game_setup, base_url, admin_token, bad_option):
     headers = _admin_headers(admin_token)
     body = {
@@ -174,7 +201,9 @@ def test_malformed_option_item_rejected(game_setup, base_url, admin_token, bad_o
     }
     r = httpx.post(
         f"{base_url}/api/admin/games/{game_setup['game_id']}/questions",
-        json=body, headers=headers, timeout=10.0,
+        json=body,
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 422, f"Expected 422, got {r.status_code}: {r.text}"
 
@@ -192,7 +221,9 @@ def test_oversized_prompt_image_rejected(game_setup, base_url, admin_token):
     }
     r = httpx.post(
         f"{base_url}/api/admin/games/{game_setup['game_id']}/questions",
-        json=body, headers=headers, timeout=10.0,
+        json=body,
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 422, f"Expected 422, got {r.status_code}: {r.text}"
 
@@ -200,6 +231,7 @@ def test_oversized_prompt_image_rejected(game_setup, base_url, admin_token):
 # ---------------------------------------------------------------------------
 # Update — the PUT guard-condition fix (Goldfish finding)
 # ---------------------------------------------------------------------------
+
 
 def test_put_prompt_image_only_is_validated(game_setup, base_url, admin_token):
     """A PUT that sets only prompt_image touches none of type/grading_type/config/
@@ -215,7 +247,9 @@ def test_put_prompt_image_only_is_validated(game_setup, base_url, admin_token):
     }
     r = httpx.post(
         f"{base_url}/api/admin/games/{game_setup['game_id']}/questions",
-        json=create_body, headers=headers, timeout=10.0,
+        json=create_body,
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 201, f"Create failed: {r.text}"
     question_id = r.json()["id"]
@@ -223,8 +257,11 @@ def test_put_prompt_image_only_is_validated(game_setup, base_url, admin_token):
     # Bogus data: rejected.
     r = httpx.put(
         f"{base_url}/api/admin/games/{game_setup['game_id']}/questions/{question_id}",
-        json={"prompt_image": {"data": "not-valid-base64!!!", "contentType": "image/png"}},
-        headers=headers, timeout=10.0,
+        json={
+            "prompt_image": {"data": "not-valid-base64!!!", "contentType": "image/png"}
+        },
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 422, f"Expected 422, got {r.status_code}: {r.text}"
 
@@ -232,7 +269,8 @@ def test_put_prompt_image_only_is_validated(game_setup, base_url, admin_token):
     r = httpx.put(
         f"{base_url}/api/admin/games/{game_setup['game_id']}/questions/{question_id}",
         json={"prompt_image": _TEST_IMAGE},
-        headers=headers, timeout=10.0,
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 200, f"Expected 200, got {r.status_code}: {r.text}"
     assert r.json()["prompt_image"] == _TEST_IMAGE
@@ -249,11 +287,15 @@ def test_put_explicit_null_clears_prompt_image(game_setup, base_url, admin_token
     r = httpx.post(
         f"{base_url}/api/admin/games/{game_id}/questions",
         json={
-            "type": "true_false", "grading_type": "COMPLETENESS",
-            "prompt": "Has an image for now.", "prompt_image": _TEST_IMAGE,
-            "config": {}, "answer_data": {},
+            "type": "true_false",
+            "grading_type": "COMPLETENESS",
+            "prompt": "Has an image for now.",
+            "prompt_image": _TEST_IMAGE,
+            "config": {},
+            "answer_data": {},
         },
-        headers=headers, timeout=10.0,
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 201, f"Create failed: {r.text}"
     question_id = r.json()["id"]
@@ -262,7 +304,8 @@ def test_put_explicit_null_clears_prompt_image(game_setup, base_url, admin_token
     r = httpx.put(
         f"{base_url}/api/admin/games/{game_id}/questions/{question_id}",
         json={"prompt_image": None},
-        headers=headers, timeout=10.0,
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 200, f"Expected 200, got {r.status_code}: {r.text}"
     assert r.json()["prompt_image"] is None, (
@@ -271,7 +314,9 @@ def test_put_explicit_null_clears_prompt_image(game_setup, base_url, admin_token
 
     # Re-fetch through the list endpoint too, not just the PUT response.
     r = httpx.get(
-        f"{base_url}/api/admin/games/{game_id}/questions", headers=headers, timeout=10.0,
+        f"{base_url}/api/admin/games/{game_id}/questions",
+        headers=headers,
+        timeout=10.0,
     )
     fetched = next(q for q in r.json() if q["id"] == question_id)
     assert fetched["prompt_image"] is None
@@ -281,17 +326,22 @@ def test_put_explicit_null_clears_prompt_image(game_setup, base_url, admin_token
     r = httpx.post(
         f"{base_url}/api/admin/games/{game_id}/questions",
         json={
-            "type": "true_false", "grading_type": "COMPLETENESS",
-            "prompt": "Has an image, stays.", "prompt_image": _TEST_IMAGE,
-            "config": {}, "answer_data": {},
+            "type": "true_false",
+            "grading_type": "COMPLETENESS",
+            "prompt": "Has an image, stays.",
+            "prompt_image": _TEST_IMAGE,
+            "config": {},
+            "answer_data": {},
         },
-        headers=headers, timeout=10.0,
+        headers=headers,
+        timeout=10.0,
     )
     question_id_2 = r.json()["id"]
     r = httpx.put(
         f"{base_url}/api/admin/games/{game_id}/questions/{question_id_2}",
         json={"time_limit_seconds": 45},
-        headers=headers, timeout=10.0,
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 200
     assert r.json()["prompt_image"] == _TEST_IMAGE, (
@@ -302,6 +352,7 @@ def test_put_explicit_null_clears_prompt_image(game_setup, base_url, admin_token
 # ---------------------------------------------------------------------------
 # Export -> import round trip — the property the rejected table design failed
 # ---------------------------------------------------------------------------
+
 
 def test_export_import_round_trip_preserves_images(game_setup, base_url, admin_token):
     headers = _admin_headers(admin_token)
@@ -320,10 +371,12 @@ def test_export_import_round_trip_preserves_images(game_setup, base_url, admin_t
             "type": "multiple_choice",
             "grading_type": "ACCURACY",
             "prompt": "Option image question.",
-            "config": {"options": [
-                {"type": "image", **_TEST_IMAGE},
-                {"type": "text", "value": "Text option"},
-            ]},
+            "config": {
+                "options": [
+                    {"type": "image", **_TEST_IMAGE},
+                    {"type": "text", "value": "Text option"},
+                ]
+            },
             "answer_data": {"answer_points": [1000, 0]},
             "points_value": 1000,
         },
@@ -338,12 +391,16 @@ def test_export_import_round_trip_preserves_images(game_setup, base_url, admin_t
     for q in questions:
         r = httpx.post(
             f"{base_url}/api/admin/games/{game_id}/questions",
-            json=q, headers=headers, timeout=10.0,
+            json=q,
+            headers=headers,
+            timeout=10.0,
         )
         assert r.status_code == 201, f"Create failed: {r.text}"
 
     # Export.
-    r = httpx.get(f"{base_url}/api/admin/games/{game_id}/export", headers=headers, timeout=10.0)
+    r = httpx.get(
+        f"{base_url}/api/admin/games/{game_id}/export", headers=headers, timeout=10.0
+    )
     assert r.status_code == 200, f"Export failed: {r.status_code}: {r.text}"
     bundle = r.json()
     assert len(bundle["questions"]) == 3
@@ -352,7 +409,8 @@ def test_export_import_round_trip_preserves_images(game_setup, base_url, admin_t
     r = httpx.post(
         f"{base_url}/api/admin/games/import",
         files={"file": ("export.json", json.dumps(bundle), "application/json")},
-        headers=headers, timeout=10.0,
+        headers=headers,
+        timeout=10.0,
     )
     assert r.status_code == 201, f"Import failed: {r.status_code}: {r.text}"
     imported_game_id = r.json()["game_id"]
@@ -360,7 +418,8 @@ def test_export_import_round_trip_preserves_images(game_setup, base_url, admin_t
     try:
         r = httpx.get(
             f"{base_url}/api/admin/games/{imported_game_id}/questions",
-            headers=headers, timeout=10.0,
+            headers=headers,
+            timeout=10.0,
         )
         assert r.status_code == 200
         imported = sorted(r.json(), key=lambda q: q["order_index"])
@@ -379,7 +438,8 @@ def test_export_import_round_trip_preserves_images(game_setup, base_url, admin_t
     finally:
         httpx.delete(
             f"{base_url}/api/admin/games/{imported_game_id}",
-            headers=headers, timeout=10.0,
+            headers=headers,
+            timeout=10.0,
         )
 
 
@@ -417,15 +477,19 @@ def test_legacy_sample_game_import_still_works(base_url, admin_token):
     r = httpx.post(
         f"{base_url}/api/admin/games/import",
         files={"file": ("legacy.json", json.dumps(bundle), "application/json")},
-        headers=headers, timeout=10.0,
+        headers=headers,
+        timeout=10.0,
     )
-    assert r.status_code == 201, f"Legacy import should succeed, got {r.status_code}: {r.text}"
+    assert r.status_code == 201, (
+        f"Legacy import should succeed, got {r.status_code}: {r.text}"
+    )
     game_id = r.json()["game_id"]
 
     try:
         r = httpx.get(
             f"{base_url}/api/admin/games/{game_id}/questions",
-            headers=headers, timeout=10.0,
+            headers=headers,
+            timeout=10.0,
         )
         assert r.status_code == 200
         by_type = {q["type"]: q for q in r.json()}
@@ -440,6 +504,10 @@ def test_legacy_sample_game_import_still_works(base_url, admin_token):
             {"type": "text", "value": "Mars"},
             {"type": "text", "value": "Jupiter"},
             {"type": "text", "value": "Saturn"},
-        ], f"Expected legacy string options normalized to {{type, value}}, got {normalized}"
+        ], (
+            f"Expected legacy string options normalized to {{type, value}}, got {normalized}"
+        )
     finally:
-        httpx.delete(f"{base_url}/api/admin/games/{game_id}", headers=headers, timeout=10.0)
+        httpx.delete(
+            f"{base_url}/api/admin/games/{game_id}", headers=headers, timeout=10.0
+        )

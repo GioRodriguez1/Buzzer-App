@@ -9,6 +9,7 @@ Pydantic-level tests below need no app or DB at all.
 Run with:
     cd tests/unit && pytest test_question_validation.py -v
 """
+
 from __future__ import annotations
 
 import base64
@@ -30,6 +31,7 @@ _TEST_IMAGE = {
 # ---------------------------------------------------------------------------
 # QuestionCreate.validate_structure — click_region / numeric_estimate (Pydantic only)
 # ---------------------------------------------------------------------------
+
 
 class TestClickRegionValidation:
     def _valid_kwargs(self, **overrides):
@@ -104,7 +106,9 @@ class TestClickRegionValidation:
         from app.schemas.admin import QuestionCreate
 
         # ACCURACY-only fields absent entirely — must still pass under COMPLETENESS.
-        QuestionCreate(**self._valid_kwargs(grading_type="COMPLETENESS", answer_data={}))
+        QuestionCreate(
+            **self._valid_kwargs(grading_type="COMPLETENESS", answer_data={})
+        )
 
 
 class TestNumericEstimateValidation:
@@ -182,16 +186,26 @@ class TestImageOptionsAndPromptImage:
     def test_text_options_accepted(self):
         from app.schemas.admin import QuestionCreate
 
-        QuestionCreate(**self._mc_kwargs([
-            {"type": "text", "value": "A"}, {"type": "text", "value": "B"},
-        ]))  # must not raise
+        QuestionCreate(
+            **self._mc_kwargs(
+                [
+                    {"type": "text", "value": "A"},
+                    {"type": "text", "value": "B"},
+                ]
+            )
+        )  # must not raise
 
     def test_image_options_accepted(self):
         from app.schemas.admin import QuestionCreate
 
-        QuestionCreate(**self._mc_kwargs([
-            {"type": "image", **_TEST_IMAGE}, {"type": "text", "value": "B"},
-        ]))  # must not raise
+        QuestionCreate(
+            **self._mc_kwargs(
+                [
+                    {"type": "image", **_TEST_IMAGE},
+                    {"type": "text", "value": "B"},
+                ]
+            )
+        )  # must not raise
 
     def test_plain_string_option_rejected(self):
         """The pre-T8 shape (plain strings) is rejected outside import — import_game
@@ -205,48 +219,75 @@ class TestImageOptionsAndPromptImage:
         from app.schemas.admin import QuestionCreate
 
         with pytest.raises(ValidationError):
-            QuestionCreate(**self._mc_kwargs([{"value": "A"}, {"type": "text", "value": "B"}]))
+            QuestionCreate(
+                **self._mc_kwargs([{"value": "A"}, {"type": "text", "value": "B"}])
+            )
 
     def test_text_option_empty_value_rejected(self):
         from app.schemas.admin import QuestionCreate
 
         with pytest.raises(ValidationError):
-            QuestionCreate(**self._mc_kwargs([
-                {"type": "text", "value": ""}, {"type": "text", "value": "B"},
-            ]))
+            QuestionCreate(
+                **self._mc_kwargs(
+                    [
+                        {"type": "text", "value": ""},
+                        {"type": "text", "value": "B"},
+                    ]
+                )
+            )
 
     def test_image_option_malformed_base64_rejected(self):
         from app.schemas.admin import QuestionCreate
 
         with pytest.raises(ValidationError):
-            QuestionCreate(**self._mc_kwargs([
-                {"type": "image", "data": "!!!not-base64", "contentType": "image/png"},
-                {"type": "text", "value": "B"},
-            ]))
+            QuestionCreate(
+                **self._mc_kwargs(
+                    [
+                        {
+                            "type": "image",
+                            "data": "!!!not-base64",
+                            "contentType": "image/png",
+                        },
+                        {"type": "text", "value": "B"},
+                    ]
+                )
+            )
 
     def test_image_option_disallowed_content_type_rejected(self):
         from app.schemas.admin import QuestionCreate
 
         with pytest.raises(ValidationError):
-            QuestionCreate(**self._mc_kwargs([
-                {"type": "image", "data": _TEST_IMAGE["data"], "contentType": "image/svg+xml"},
-                {"type": "text", "value": "B"},
-            ]))
+            QuestionCreate(
+                **self._mc_kwargs(
+                    [
+                        {
+                            "type": "image",
+                            "data": _TEST_IMAGE["data"],
+                            "contentType": "image/svg+xml",
+                        },
+                        {"type": "text", "value": "B"},
+                    ]
+                )
+            )
 
     def test_prompt_image_optional(self):
         from app.schemas.admin import QuestionCreate
 
-        QuestionCreate(**self._mc_kwargs(
-            [{"type": "text", "value": "A"}, {"type": "text", "value": "B"}],
-        ))  # prompt_image omitted entirely — must not raise
+        QuestionCreate(
+            **self._mc_kwargs(
+                [{"type": "text", "value": "A"}, {"type": "text", "value": "B"}],
+            )
+        )  # prompt_image omitted entirely — must not raise
 
     def test_prompt_image_valid_accepted(self):
         from app.schemas.admin import QuestionCreate
 
-        q = QuestionCreate(**self._mc_kwargs(
-            [{"type": "text", "value": "A"}, {"type": "text", "value": "B"}],
-            prompt_image=dict(_TEST_IMAGE),
-        ))
+        q = QuestionCreate(
+            **self._mc_kwargs(
+                [{"type": "text", "value": "A"}, {"type": "text", "value": "B"}],
+                prompt_image=dict(_TEST_IMAGE),
+            )
+        )
         assert q.prompt_image == _TEST_IMAGE
 
     def test_prompt_image_oversized_rejected(self):
@@ -254,10 +295,12 @@ class TestImageOptionsAndPromptImage:
 
         big = base64.b64encode(b"x" * (6 * 1024 * 1024)).decode()
         with pytest.raises(ValidationError):
-            QuestionCreate(**self._mc_kwargs(
-                [{"type": "text", "value": "A"}, {"type": "text", "value": "B"}],
-                prompt_image={"data": big, "contentType": "image/png"},
-            ))
+            QuestionCreate(
+                **self._mc_kwargs(
+                    [{"type": "text", "value": "A"}, {"type": "text", "value": "B"}],
+                    prompt_image={"data": big, "contentType": "image/png"},
+                )
+            )
 
     def test_huge_prompt_image_rejected_without_full_decode(self):
         """Mean-review finding: _validate_image_dict used to base64-decode `data` in full before
@@ -271,10 +314,12 @@ class TestImageOptionsAndPromptImage:
         huge = "A" * (200 * 1024 * 1024)  # 200 MB of valid base64-alphabet characters
         start = time.monotonic()
         with pytest.raises(ValidationError):
-            QuestionCreate(**self._mc_kwargs(
-                [{"type": "text", "value": "A"}, {"type": "text", "value": "B"}],
-                prompt_image={"data": huge, "contentType": "image/png"},
-            ))
+            QuestionCreate(
+                **self._mc_kwargs(
+                    [{"type": "text", "value": "A"}, {"type": "text", "value": "B"}],
+                    prompt_image={"data": huge, "contentType": "image/png"},
+                )
+            )
         elapsed = time.monotonic() - start
         assert elapsed < 0.5, (
             f"rejection took {elapsed:.2f}s — looks like the full payload got base64-decoded "
@@ -312,6 +357,7 @@ class TestQuestionTypePatternAccepts:
 # ---------------------------------------------------------------------------
 # PUT /admin/games/{id}/questions/{id} — validation symmetry with POST
 # ---------------------------------------------------------------------------
+
 
 def _mock_question(**overrides) -> MagicMock:
     q = MagicMock()
@@ -367,7 +413,9 @@ def _override_db(question: MagicMock):
 
 
 class TestUpdateQuestionValidationSymmetry:
-    async def test_flipping_grading_type_alone_with_stale_answer_data_rejected(self, admin_client):
+    async def test_flipping_grading_type_alone_with_stale_answer_data_rejected(
+        self, admin_client
+    ):
         """
         The scenario the fix specifically targets: a COMPLETENESS click_region question (with
         empty answer_data — valid under COMPLETENESS) gets PUT to ACCURACY with no other field
@@ -414,16 +462,25 @@ class TestUpdateQuestionValidationSymmetry:
 
     async def test_multi_select_still_covered_by_symmetry_fix(self, admin_client):
         """The fix applies to all six types, not just the two new ones."""
-        _override_db(_mock_question(
-            type="multi_select",
-            grading_type="COMPLETENESS",
-            config={"options": [{"type": "text", "value": "A"}, {"type": "text", "value": "B"}]},
-            answer_data={},
-        ))
+        _override_db(
+            _mock_question(
+                type="multi_select",
+                grading_type="COMPLETENESS",
+                config={
+                    "options": [
+                        {"type": "text", "value": "A"},
+                        {"type": "text", "value": "B"},
+                    ]
+                },
+                answer_data={},
+            )
+        )
 
         r = await admin_client.put(
             "/api/admin/games/1/questions/1",
-            json={"grading_type": "ACCURACY"},  # answer_points now required, but missing
+            json={
+                "grading_type": "ACCURACY"
+            },  # answer_points now required, but missing
         )
         assert r.status_code == 422
 
@@ -435,11 +492,18 @@ class TestUpdateQuestionValidationSymmetry:
 
         r = await admin_client.put(
             "/api/admin/games/1/questions/1",
-            json={"prompt_image": {"data": "not-valid-base64!!!", "contentType": "image/png"}},
+            json={
+                "prompt_image": {
+                    "data": "not-valid-base64!!!",
+                    "contentType": "image/png",
+                }
+            },
         )
         assert r.status_code == 422
 
-    async def test_prompt_image_only_change_with_valid_image_accepted(self, admin_client):
+    async def test_prompt_image_only_change_with_valid_image_accepted(
+        self, admin_client
+    ):
         _override_db(_mock_question())
 
         r = await admin_client.put(
