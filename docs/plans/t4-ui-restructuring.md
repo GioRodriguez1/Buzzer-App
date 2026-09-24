@@ -1,10 +1,12 @@
 # T4 — UI Restructuring: Host and Admin Interfaces
 
 > Draft spec, produced by the Elephant design-discussion process for T3/T4. Goldfish-tested
-> 2026-09-23 in a fresh session; findings are folded into this revision (see "Goldfish findings
-> addressed in this revision" below). No implementation should start from this document until the
-> three items under **"Open decisions for Leo"** (end of "Backend dependency") are confirmed —
-> everything under "Frontend" below assumes they land as proposed there. Sections below are
+> 2026-09-23 in a fresh session, twice, with a mean-review pass in between; findings from all three
+> passes are folded into this revision (see "Goldfish findings addressed in this revision", "Mean
+> review findings addressed in this revision" and "Second Goldfish pass" below). All items under
+> **"Open decisions for Leo"** (end of "Backend dependency") are decided, and Leo signed off on the
+> proposed `/api/game/*` route table on 2026-09-23 (see "What to confirm with Leo before
+> implementation") — this document is implementation-ready. Sections below are
 > explicitly labeled **Confirmed** (verified against source, not Leo's call), **Proposed — needs
 > Leo's approval** (this document's suggested backend contract), or **Open decision for Leo**
 > (a choice this document deliberately does not make).
@@ -35,6 +37,51 @@ A Goldfish test on the prior draft surfaced one factual error and several unreso
 5. **`UserGameAccess`** is still not resolved (it can't be, without Leo), but is now an explicit,
    named item in "Open decisions for Leo" with options laid out, instead of a paragraph under
    "Known open risks" with no owner or next step.
+
+## Mean review findings addressed in this revision
+
+An adversarial read against source, after all three "Open decisions for Leo" items were settled,
+found three real gaps the plan would have shipped with:
+
+1. **`GET /api/game/my-games` was never updated for `UserGameAccess` removal.** It directly queries
+   that table (`game.py`'s `my_games`) and is what `HomePage.tsx`'s Play flow uses to list games a
+   host can start a room with — dropping the table without touching this route would have broken
+   every non-admin host's ability to play any game. Fixed below by retiring `my-games` and pointing
+   the Play flow at the same `GET /api/game/games` listing "Manage Games" uses, instead of
+   maintaining two routes that return the same set once both are course-scoped.
+2. **Admin's existing "Import JSON" flow was never updated for `course_id` becoming required.**
+   `admin.import_game` builds `GameCreate(**game_data)` straight from the uploaded (course-less)
+   JSON bundle — once `course_id` is required, that throws on every import. The document's own
+   "Import and `course_id`" paragraph asserted this already worked via an extra form field, but
+   neither the route signature nor `GamesPage.tsx`'s import button (which posts only the file today)
+   were ever changed to match. Fixed below.
+3. **Verification never tested any of the three decisions this revision made** — backfill
+   correctness, placeholder-course access, or that removing `UserGameAccess` doesn't break existing
+   flows. Checklist items added below.
+
+## Second Goldfish pass — findings addressed in this revision
+
+A second Goldfish test, run after the mean-review findings above were fixed, re-checked the
+`course_id`-required change against every caller of `POST /admin/games` in the repo, not only the
+two the mean-review pass already caught (Admin's "Import JSON" button and `my-games`). It found two
+more, same root cause:
+
+1. **`tests/integration/conftest.py`'s `game_setup` fixture never supplies `course_id`.** It POSTs
+   `{"title", "description"}` to `/api/admin/games` with no `course_id` field, even though it
+   already creates a `Course` two lines earlier for room creation. This fixture backs
+   `test_game_flow.py`'s single parametrized test, which the `scenarios/`/`engine/` modules drive
+   across every question type and edge case — so once `course_id` is required, the entire
+   integration suite fails at setup, not just one test. Fixed below: thread the fixture's own
+   `course_id` into the game-create call.
+2. **`scripts/seed_demo.py`'s `create_game()` never supplies `course_id`.** `main()` creates a
+   course (`create_course`) but never passes that id into `create_game()`'s POST body.
+   `python scripts/seed_demo.py` is a documented root-`CLAUDE.md` dev command; it would 422 the
+   moment this migration ships. Fixed below: `create_game` takes a `course_id` parameter and
+   includes it in the POST body.
+
+Both are the same class of bug as mean-review findings 1 and 2 — a required `course_id` breaking a
+caller nothing scheduled to update — just found by grepping every `POST .../games` call site in the
+repo instead of stopping at the ones already known to be in scope.
 
 ## Problem
 
@@ -80,10 +127,15 @@ today by using the existing Host and Player apps under their own account.
 
 | File | What changes |
 |---|---|
-| `backend/app/models/game.py` | `Game` gains `course_id` (FK `courses.id`) — **Leo's**, proposed below |
-| `backend/app/schemas/admin.py` | `GameCreate`/`GameUpdate`/`GameResponse` gain `course_id` — **Leo's** |
-| new Alembic revision | backfill/nullability strategy for existing `Game` rows — **Leo's**, open question |
-| `backend/app/routers/game.py` | new host-scoped routes for roster, game/question CRUD, session report, new `my-sessions` listing endpoint (all statuses, replaces `HomePage`'s use of `my-active-sessions`) — **Leo's**, proposed below |
+| `backend/app/models/game.py` | `Game` gains `course_id` (FK `courses.id`); `UserGameAccess` class removed — **Leo's**/**decided**, see items 1–2 |
+| `backend/app/schemas/admin.py` | `GameCreate`/`GameUpdate`/`GameResponse` gain `course_id`; `GameAccessGrant` and the `game_access` field on the user-detail response removed — **Leo's**/**decided** |
+| `backend/app/routers/admin.py` | `grant_game_access`/`revoke_game_access` routes removed; user-detail handler stops returning `game_access` — **decided**, item 2 |
+| `backend/app/services/game_service.py` | `assert_host_can_use_game` rewritten to check the game's own `course_id` against `assert_host_can_use_course` instead of `UserGameAccess` — **decided**, item 2 |
+| `frontend/admin/src/pages/UserDetailPage.tsx` | remove the "Game access" grant/revoke panel — **decided**, item 2 |
+| new Alembic revision | `course_id` `NOT NULL` on `Game`, backfilled via hybrid inference + placeholder fallback, plus drop `user_game_access` — **decided**, see "Open decisions for Leo," items 1–2 |
+| `backend/app/routers/game.py` | new host-scoped routes for roster, game/question CRUD, session report, new `my-sessions` listing endpoint (all statuses); `my-active-sessions`/`ActiveSessionItem` **and** `my-games`/`MyGameItem` removed (both superseded by `GET /api/game/games`); import route gains a `course_id` form field — **Leo's**/**decided**, see items 1–3 and mean-review findings |
+| `backend/app/routers/admin.py` (import) | `import_game` gains a `course_id: Annotated[int, Form(...)]` parameter; constructs `GameCreate` with it merged in instead of `GameCreate(**game_data)` alone — **decided**, mean-review finding 2 |
+| `frontend/admin/src/pages/GamesPage.tsx` (import) | "Import JSON" flow gains a course selection step before/with the file picker, sent as an extra `FormData` field — **decided**, mean-review finding 2 |
 | `frontend/admin/src/App.tsx` | reorder sidebar `NavLink`s: Users, Courses first; Games, Sessions, Guests after a visual break |
 | `frontend/admin/src/pages/GamesPage.tsx` | add a required course `<select>` (from `GET /admin/courses`) to the create and edit forms |
 | `frontend/admin/src/pages/QuestionEditorPage.tsx` | no functional change (six types already implemented) |
@@ -94,6 +146,8 @@ today by using the existing Host and Player apps under their own account.
 | `frontend/host/src/pages/HomePage.tsx` | add a top nav row (Play / Manage Games / Roster); switch the session list from `GET /game/my-active-sessions` to the new `GET /game/my-sessions` (all statuses), and render a different action set per status — see "Frontend — Host" below |
 | `frontend/host/src/App.tsx` | add routes `/games`, `/games/:gameId/questions`, `/courses/:courseId/roster` |
 | `sample_games/*.json` | unchanged — see "Import and `course_id`" below |
+| `tests/integration/conftest.py` | `game_setup` fixture passes its own `course_id` in the `POST /admin/games` body — **decided**, second Goldfish-pass finding |
+| `scripts/seed_demo.py` | `create_game()` gains a `course_id` parameter, threaded from `create_course()`'s return value — **decided**, second Goldfish-pass finding |
 
 ## Alternatives
 
@@ -198,20 +252,39 @@ that passes unconditionally for ADMIN and otherwise requires HOST role on the co
 | `GET /api/game/courses/{course_id}/roster` | `admin.list_roster` | course must be one the caller HOSTs, or ADMIN |
 | `POST /api/game/courses/{course_id}/roster/import` | `admin.import_roster` | same `RosterImportPayload`/`RosterUploadResult` shapes |
 | `PATCH /api/game/courses/{course_id}/roster/{entry_id}` | `admin.patch_roster_entry` | same `RosterEntryPatch` shape |
-| `GET/POST /api/game/games`, `GET/PUT/DELETE /api/game/games/{id}` | `admin.list_games`/`create_game`/etc. | `course_id` on create/update must be a course the caller HOSTs, or any if ADMIN; **listing returns every game in every course the caller HOSTs** (shared visibility, not personal) |
+| `GET/POST /api/game/games`, `GET/PUT/DELETE /api/game/games/{id}` | `admin.list_games`/`create_game`/etc. | `course_id` on create/update must be a course the caller HOSTs, or any if ADMIN; **listing returns every game in every course the caller HOSTs** (shared visibility, not personal). **Replaces `GET /api/game/my-games`**, removed in this revision (see below) — both the "Manage Games" list and `HomePage.tsx`'s Play-flow game picker source from this one route now |
 | `GET/POST /api/game/games/{id}/questions`, `PUT/DELETE .../questions/{id}`, `POST .../reorder` | `admin`'s question routes | same `QuestionCreate`/`QuestionUpdate`/`QuestionResponse` shapes (all six types), same `validate_structure` check, scoped via the game's `course_id` |
 | `GET /api/game/games/{id}/export` | `admin.export_game` | same `buzzer/game` v1 format |
 | `POST /api/game/games/import` | `admin.import_game` | see "Import and `course_id`" below — this is not a byte-identical mirror |
 | `GET /api/game/sessions/{id}/report` | `admin.session_report` | session's own host, or ADMIN — same check the existing `.../export` (CSV) route already uses |
-| `GET /api/game/my-sessions` (**new route, not a widening of `my-active-sessions`**) | loosely `admin.list_sessions` | all statuses (`LOBBY`/`IN_PROGRESS`/`COMPLETED`/`ABANDONED`), newest first, scoped to `host_user_id = caller` (same personal scoping `my-active-sessions` already uses — see "Session history: course-shared vs. personally scoped" in Alternatives); optional `?status=` filter, mirroring the query param `admin.list_sessions` already supports. `GET /api/game/my-active-sessions` is left unchanged (still `LOBBY`/`IN_PROGRESS` only) — nothing else in the codebase calls it besides `HomePage.tsx`, which this document moves onto the new route, but removing the old one is out of scope here; that's Leo's call if he'd rather deprecate it than keep both. |
+| `GET /api/game/my-sessions` (**new route, replaces `my-active-sessions`**) | loosely `admin.list_sessions` | all statuses (`LOBBY`/`IN_PROGRESS`/`COMPLETED`/`ABANDONED`), newest first, scoped to `host_user_id = caller` (same personal scoping `my-active-sessions` used — see "Session history: course-shared vs. personally scoped" in Alternatives); optional `?status=` filter, mirroring the query param `admin.list_sessions` already supports. |
 
-**Why a new route instead of widening `my-active-sessions` in place:** the prior draft said "widen
-`my-active-sessions` (or a sibling route)," which a Goldfish test flagged as leaving the actual
-choice to whoever implements it. Widening it in place would make the name lie (an "active sessions"
-endpoint that returns finished ones), and the endpoint has no status filter today, so the frontend
-would have no way to ask for just the live ones without a change anyway. A new, filterable route
-avoids the naming problem and gives `HomePage.tsx` a single call it can slice by status client-side
-(see "Frontend — Host" below for exactly which actions render per status).
+**Why a new route instead of widening `my-active-sessions` in place — Decided.** The prior draft said
+"widen `my-active-sessions` (or a sibling route)," which a Goldfish test flagged as leaving the
+actual choice to whoever implements it. Widening it in place would make the name lie (an "active
+sessions" endpoint that returns finished ones), and the endpoint had no status filter, so the
+frontend needed a change regardless. A new, filterable route avoids the naming problem and gives
+`HomePage.tsx` a single call it can slice by status client-side (see "Frontend — Host" below).
+
+**`GET /api/game/my-active-sessions` and its `ActiveSessionItem` schema are removed**, not kept
+alongside the new route. Verified by grepping the whole repo: `HomePage.tsx` was its only caller
+anywhere (frontend or backend), and this document moves `HomePage.tsx` onto `my-sessions`, so after
+that migration nothing would call it. Same reasoning as dropping `UserGameAccess` (item 2 below):
+no confirmed second consumer, so no reason to leave a second mechanism running instead of just
+replacing it. The one thing this gives up is a purpose-named "just the active ones, no filter needed"
+endpoint for some hypothetical future caller — accepted as a minor, speculative cost against the
+alternative of permanently dead code.
+
+**`GET /api/game/my-games` and its `MyGameItem` schema are also removed — mean-review finding,
+fixed in this revision.** `my_games` (`routers/game.py`) queries `UserGameAccess` directly today; it
+was missed when item 2 (below) was decided and would have broken `HomePage.tsx`'s Play-flow game
+picker for every non-admin host the moment that table was dropped, since nothing else would answer
+"which games can I use" once the old table was gone. Rather than rewrite it to do a course-based
+query that would then duplicate `GET /api/game/games`'s own query, `HomePage.tsx` sources its Play
+picker from `GET /api/game/games` instead — one route answers both "what can I manage" and "what can
+I play," since course-HOST access now means the same thing for both. The two questions could
+diverge later (e.g. a game marked not-yet-ready to play but still editable), but nothing in the app
+distinguishes them today, so building for that split now would be speculative.
 
 **Note for Leo:** the six-type `QuestionCreate.validate_structure` check and most of this CRUD
 already exists in `admin.py`. Both routers should call the same `services/` functions with
@@ -220,57 +293,123 @@ already documents one case of this kind of duplication drifting (and, as of this
 documents that `report_service.py` was never updated for `click_region`/`numeric_estimate` — worth
 keeping in mind if any new route touches session reports).
 
-**Import and `course_id`.** `sample_games/*.json` files (T6) are the `buzzer/game` v1 format and
-carry no course information — and per T6, version-1 files must keep importing unmodified. So
-`course_id` for an import is supplied at import time, not read from the JSON file: both
-`POST /admin/games/import` (existing) and the new `POST /api/game/games/import` take `course_id`
-as a second `FormData` field alongside the uploaded file (`api.postForm` already sends
-`FormData`, so this is one extra `.append()` call on the frontend, not a schema change).
+**Import and `course_id` — mean-review finding, fixed in this revision.** `sample_games/*.json`
+files (T6) are the `buzzer/game` v1 format and carry no course information — and per T6, version-1
+files must keep importing unmodified. So `course_id` for an import is supplied at import time, not
+read from the JSON file. This needs a real code change on the existing route, not just a new one:
+today `admin.import_game` takes only `file` and builds `GameCreate(**game_data)` straight from the
+uploaded JSON — with `course_id` required, that throws on every import as soon as the schema change
+lands, and nothing before this revision scheduled the fix. Both `POST /admin/games/import`
+(existing) and the new `POST /api/game/games/import` need a `course_id: Annotated[int, Form(...)]`
+parameter added to the route signature, and `GameCreate` built from the JSON data with `course_id`
+merged in (`GameCreate(**{**game_data, "course_id": course_id})`), not the JSON alone. Per the
+"Note for Leo" above, this construction logic belongs in one shared `services/` function both
+routers call, not copied twice. On the frontend, `api.postForm` already sends `FormData`, so sending
+the extra field is one `.append()` call — but `GamesPage.tsx`'s existing "Import JSON" button
+(`handleImport`) has no course selection today and needs one added before it can supply it; see
+"Frontend — Admin" below.
+
+**The host-scoped import route authorizes the submitted `course_id`, same as every other new
+`/api/game/*` route.** Before building the `Game`, `POST /api/game/games/import` runs the submitted
+`course_id` through `assert_host_can_use_course` (the same check the "New routes" table above says
+every route in this section reuses) — a host can't import a game into a course they don't HOST just
+by naming its id in the form field. Admin's mirror (`POST /admin/games/import`) needs no equivalent
+check: it's `require_admin`-only, and ADMIN already passes `assert_host_can_use_course`
+unconditionally.
 
 #### Open decisions for Leo (this document intentionally does not answer these)
 
-**1. `course_id` backfill strategy for existing `Game` rows.** Two options, not decided here:
-   - *Nullable-and-legacy*: `course_id` stays nullable at the DB level for pre-migration rows; the
-     API-level "required on create" is enforced only in `GameCreate`, not the column itself.
-     Simpler migration, but every reader of `Game.course_id` (including the new routes' "games in
-     courses the caller HOSTs" listing) has to handle `None`.
-   - *Backfilled to a placeholder course*: migration creates a "Legacy" or "Unassigned" `Course` row
-     and points every existing `Game` at it; the column can then be `NOT NULL` as designed. Simpler
-     for every downstream reader, but changes what existing games look like in the UI (they'd all
-     show under one placeholder course) and needs a decision about who can see/host that placeholder
-     course.
-   - **Why this document can't pick:** it changes the DB schema and migration Leo owns, and it
-     changes what "every game visible to a host" means for pre-migration data — both outside this
-     document's authority. Whichever Leo picks, the frontend forms in "Frontend — Host/Admin" below
-     assume `course_id` is present (non-null) on every `GameResponse` the frontend actually
-     renders — if he picks nullable-and-legacy, that assumption needs revisiting before
-     implementation, not after.
+**1. `course_id` backfill strategy for existing `Game` rows — Decided: hybrid inference, placeholder
+   fallback.** `course_id` is `NOT NULL` from the migration, populated per `Game` as follows:
+   - If the game has at least one `GameSession` and every session's `course_id` agrees, assign that
+     course. `GameSession.course_id` is already `NOT NULL` today, so this is a real, existing signal
+     — it's just per-session (set from whatever the host passed to `POST /rooms` at room-creation
+     time, via `assert_host_can_use_course`/`assert_host_can_use_game`, see `game_service.py`), not a
+     stored property of the game itself. Games that were, in practice, always run under one course
+     get their real course back for free.
+   - Otherwise (zero sessions ever, or sessions that disagree on `course_id`) — fall back to a
+     single placeholder `Course` row (e.g. "Legacy / Unassigned") the migration creates.
+   - **Why hybrid over plain placeholder:** both give the same hard guarantee (the migration always
+     produces a valid `course_id`, so it can't fail no matter what data exists when it runs — the
+     deciding factor given the app may be deployed before T4 ships). Plain placeholder pays that
+     safety with a real cost: every game landing there is orphaned in the new course-scoped "Manage
+     Games" listing (`GET /api/game/games`, scoped to "courses the caller HOSTs") until someone
+     grants HOST access to the placeholder course — and granting that broadly leaks visibility across
+     every other host's games that also landed there, since they're all bucketed under one course.
+     The hybrid keeps the fallback bucket to only the genuinely ambiguous games, minimizing that cost
+     without weakening the safety guarantee.
+   - **Placeholder course access — Decided: ADMIN-only by default, no automatic grants.** No
+     `UserCourseAccess` rows are created on the placeholder course by the migration. ADMIN sees and
+     manages everything there already (unconditional-pass checks). A non-admin host who needs to
+     manage a game that landed there gets it resolved manually by an admin — either a one-off `HOST`
+     grant on the placeholder course, or (preferred) reassigning that specific game's `course_id` to
+     its real course and granting the host access there, which actually fixes the ambiguity instead
+     of routing around it. Rejected alternative: falling back to the old `UserGameAccess` row
+     per-game for placeholder-course games specifically (precise, no cross-host leakage, but bakes a
+     permanent "this one course also checks a second, legacy access table" exception into the
+     authorization logic — same two-systems-doing-one-job problem this document's Alternatives
+     section already argues against elsewhere, plus an undefined behavior for what happens to that
+     access once an admin later reassigns the game off the placeholder course). Chosen anyway since
+     the fallback bucket is expected to be small by construction, making occasional manual admin
+     triage cheaper than a permanent code-level special case.
+   - Before implementing: run the query below (or equivalent) against real data to confirm the
+     "ambiguous" bucket is actually small — if it isn't, that's also a signal for decision 2 below
+     (`UserGameAccess` may need to stay meaningfully alive, not just for a handful of edge cases).
+     ```sql
+     SELECT
+       CASE
+         WHEN session_count = 0 THEN 'no sessions'
+         WHEN distinct_courses = 1 THEN 'clean — one course'
+         ELSE 'ambiguous — spans multiple courses'
+       END AS bucket,
+       COUNT(*) AS num_games
+     FROM (
+       SELECT g.id, COUNT(gs.id) AS session_count, COUNT(DISTINCT gs.course_id) AS distinct_courses
+       FROM games g
+       LEFT JOIN game_sessions gs ON gs.game_id = g.id
+       GROUP BY g.id
+     ) t
+     GROUP BY bucket;
+     ```
 
-**2. `UserGameAccess` disposition.** Today a game grants access to a specific user independent of
-   course (`UserGameAccess`, all-or-nothing, no role — `backend/app/models/CLAUDE.md`). Once games
-   are course-scoped, three options, not decided here:
-   - *Keep it, scoped to pre-migration games only*: legacy games keep working exactly as before
-     through `UserGameAccess`; new course-scoped games ignore it entirely. Least migration work, but
-     leaves two parallel access models live indefinitely.
-   - *Deprecate it once backfill assigns every game a course*: after backfill, course-based HOST
-     access is a strict superset of what `UserGameAccess` was doing, so it could be dropped (with a
-     migration to remove the table/its grants). Cleanest end state, but is a breaking change for
-     anything the admin `UserDetailPage` "Game access" panel currently depends on, and depends on
-     which backfill option (above) Leo picks.
-   - *Keep both, permanently coexisting*: a user has access if either `UserGameAccess` grants it or
-     they HOST the game's course. Most backward-compatible, but is exactly the "two access concepts
-     doing the same job" pattern this document's own Alternatives section (see "Host calling
-     `/api/admin/*` directly...") already argues against elsewhere.
-   - **Why this document can't pick:** it's a data-model and migration decision (does the table stay,
-     get migrated, get dropped), and it directly affects Admin's existing `UserDetailPage`, which is
-     out of scope for this document. Flagged here, with an owner (Leo) and options, instead of left
-     as an unowned paragraph under "Known open risks" as in the prior draft.
+**2. `UserGameAccess` disposition — Decided: clean removal.** Today a game grants access to a
+   specific user independent of course (`UserGameAccess`, all-or-nothing, no role —
+   `backend/app/models/CLAUDE.md`); it's a live feature, not dead weight — Admin's `UserDetailPage`
+   has a working grant/revoke panel on it (`admin.py`'s `grant_game_access`/`revoke_game_access`,
+   `UserDetailPage.tsx`'s "Game access" section). Once every game has a real `course_id` (per item 1
+   above), course-based HOST access is a strict superset of what this table does for the ordinary
+   case, so: drop the table, remove the grant/revoke routes and schema, remove the panel from
+   `UserDetailPage.tsx`. Course-HOST becomes the only access model going forward.
+   - **Why not keep it (either scoped-to-legacy or permanently coexisting):** both were rejected as
+     the same "two access concepts doing the same job" pattern this document's own Alternatives
+     section already argues against elsewhere (see "Host calling `/api/admin/*` directly..."), and
+     "scoped to legacy games only" doesn't actually stay simple — after the backfill migration every
+     game has a `course_id`, so there's no growing "legacy" set to scope it to, just a fixed
+     historical one; the grant/revoke panel would keep working in the UI while silently doing nothing
+     for any game created afterward, which is more confusing than removing it outright.
+   - **Known risk, accepted rather than resolved:** this does remove real functionality — the ability
+     to hand one specific person access to one specific game without making them a HOST of the whole
+     course (e.g. a guest instructor covering a single review session). If that need resurfaces, it's
+     a new, intentionally-designed feature, not a preserved artifact of the old model. Accepted
+     because there's no confirmed instance of this being used in anger today, and the app hasn't
+     launched yet — the cost of being wrong is low right now, unlike after real courses depend on it.
+   - **Concrete follow-on:** `assert_host_can_use_game` (`game_service.py`) currently checks
+     `UserGameAccess` directly and has to change once the table's gone — the natural replacement is
+     to look up the game's own `course_id` and delegate to `assert_host_can_use_course`, i.e. "can
+     you use this game" becomes "are you a HOST of this game's course," nothing else. Worth noting
+     for whoever implements this: `POST /rooms` (`RoomCreateRequest`) currently takes `course_id` as
+     an independently-supplied field, separate from the game's own `course_id`, so nothing today stops
+     a mismatched pair being submitted — that inconsistency predates this document and isn't resolved
+     here, but it becomes more visible once `Game.course_id` exists as the source of truth.
 
-**3. Whether the `my-sessions` route design above (new route, `?status=` filter, `my-active-sessions`
-   left as-is) is acceptable, or whether he'd rather fold this into `my-active-sessions` with a
-   parameter, or deprecate/remove `my-active-sessions` outright.** This document proposes the new
-   route because it's the frontend-side design that was missing (see "Frontend — Host" below), but
-   the actual route naming and whether an old route gets removed is Leo's router to maintain.
+**3. `my-sessions` route shape — Decided: new route, `?status=` filter, `my-active-sessions` removed
+   outright** (not widened in place, not kept alongside). See "Proposed contract" above for the full
+   reasoning and the repo-wide grep confirming `HomePage.tsx` was the only caller of the old route.
+
+All three items in this section are now decided. Nothing under "Backend dependency" is blocking
+implementation anymore — the remaining step before code is Leo's sign-off on the proposed
+`/api/game/*` route table itself (paths, auth dependency reuse, shapes), not a design choice this
+document was leaving open.
 
 ### Frontend — Host (`frontend/host/src/`)
 
@@ -281,9 +420,11 @@ the two for the methods they share.
 
 **New pages**, each a copy of its Admin counterpart with two changes: the API paths it calls (per
 the table above), and, for `GamesPage.tsx`, the course source for the required course `<select>` —
-`GET /game/my-courses` (already used by `HomePage.tsx`), filtered to entries with `role === 'HOST'`
-(ADMIN accounts using the Host app see every course, per that endpoint's existing behavior) —
-instead of Admin's unfiltered `GET /admin/courses`.
+`GET /game/my-courses` (already used by `HomePage.tsx`) instead of Admin's unfiltered
+`GET /admin/courses`. No client-side role filter is needed on top of it: `my_courses`
+(`routers/game.py`) already returns only `role: 'HOST'` rows for a USER (its own query has
+`WHERE UserCourseAccess.role == "HOST"`) and synthesizes `role: 'HOST'` on every row for an ADMIN,
+so every course this endpoint returns is already a course the caller may use in this picker.
 - `pages/GamesPage.tsx` — list/create/edit/delete games, plus "Import JSON" (adds the `course_id`
   form field described above).
 - `pages/QuestionEditorPage.tsx` — all six question types, unchanged from Admin's implementation.
@@ -303,6 +444,13 @@ These are plain routes, not nested under a shell — `GameLayout`'s in-game rout
 `/courses/:id/roster` (reuse the existing course-select UI already on `HomePage.tsx` for room
 creation, or a simple list if the host has more than one HOST course — exact widget left to
 implementation, not load-bearing for the spec).
+
+**Play-flow game picker: switch from `GET /game/my-games` to `GET /game/my-sessions`'s sibling,
+`GET /game/games` — mean-review finding, fixed in this revision.** `HomePage.tsx` currently loads
+`/game/my-games` on mount to populate the room-creation game dropdown; that route is removed
+alongside `UserGameAccess` (see "Proposed contract" above), so this call is repointed at
+`GET /api/game/games` instead — the same route `pages/GamesPage.tsx` uses for "Manage Games." One
+extra field (`course_id`) is present on each item that the dropdown doesn't need to show.
 
 **Session list: switch from `GET /game/my-active-sessions` to the new `GET /game/my-sessions`**
 (see "Backend dependency" above), fetched once with no status filter and rendered as a single list
@@ -334,6 +482,12 @@ visual break, then `Games, Sessions, Guests` unchanged in function. No route cha
 `UserDetailPage.tsx` already calls elsewhere in this app) to both the create and edit forms, since
 `GameCreate`/`GameUpdate` now carry `course_id`.
 
+**`pages/GamesPage.tsx`'s "Import JSON" flow — mean-review finding, fixed in this revision.**
+`handleImport` today reads a file and posts it alone to `/admin/games/import`; add a course
+selection step (the same `<select>` added to the create/edit forms above) before the file picker is
+usable, and include `course_id` in the `FormData` alongside the file — matching the backend change
+in "Import and `course_id`" above.
+
 **`pages/QuestionEditorPage.tsx`.** No change — already handles all six types.
 
 ## Known open risks
@@ -345,10 +499,17 @@ visual break, then `Games, Sessions, Guests` unchanged in function. No route cha
   above (different path prefix, different auth check, different response shape), the Host pages
   and `api.ts` calls in this document need rework before they're accurate. This document should be
   revised once his design is confirmed, before implementation starts.
-- **The three items under "Open decisions for Leo"** (backend dependency section) — `course_id`
-  backfill, `UserGameAccess` disposition, and the `my-sessions` route shape — are still open. See
-  that section for the options and why this document doesn't pick between them; don't duplicate
-  that discussion here.
+- **All three items under "Open decisions for Leo" are decided, and the route table is signed
+  off** (`course_id` backfill, `UserGameAccess` disposition, `my-sessions` route shape, and the
+  `/api/game/*` contract itself — see "What to confirm with Leo before implementation"). No
+  pre-implementation step remains.
+- **`UserGameAccess` removal drops real functionality**, not just legacy plumbing: the ability to
+  grant one person access to a single game without HOST-ing the whole course. Accepted as a
+  reasonable bet pre-launch (see item 2's "Known risk" note), but worth knowing if it turns out
+  someone actually relied on it.
+- **`my-active-sessions` removal** is low-risk but not zero-risk: it's based on a repo-wide grep
+  finding one caller, not a guarantee nothing external (a script outside this repo, a saved browser
+  bookmark hitting the API directly) ever depended on it.
 - **`report_service.py`'s HTML session report has no chart/badge for `click_region`,
   `numeric_estimate` or `multi_select`** (see "Two facts" above) — pre-existing, not caused by T4,
   but relevant to the Verification checklist below: downloading a Summary for a session with those
@@ -381,24 +542,43 @@ visual break, then `Games, Sessions, Guests` unchanged in function. No route cha
 - Existing `sample_games/*.json` files (pre-`course_id`) still import cleanly through both the
   existing Admin import flow and the new Host import flow, given a `course_id` selection at import
   time.
+- **Backfill correctness (item 1):** a pre-migration game whose sessions all agree on one course
+  ends up with that course's real `course_id`, not the placeholder; a game with no sessions, or
+  sessions spanning more than one course, ends up on the placeholder course instead. Run the query
+  in "Open decisions for Leo," item 1, before and after the migration to confirm the bucket sizes
+  match expectations.
+- **Placeholder-course access (item 1):** a non-admin host cannot see or manage the placeholder
+  course or any game on it by default; an ADMIN can, without any extra grant.
+- **`UserGameAccess` removal does not regress the Play flow (item 2, mean-review finding 1):** a
+  non-admin host who could see and play a given game before this change can still see and play that
+  same game afterward, via `GET /api/game/games` — not just via Admin/ADMIN accounts.
+- **Admin's "Import JSON" still works after `course_id` becomes required (mean-review finding 2):**
+  importing a `sample_games/*.json` file through `GamesPage.tsx` succeeds end-to-end, including the
+  new course-selection step, not just a 422 from `GameCreate`.
+- **`my-sessions` reflects pre-existing session data correctly (item 3):** a session that was
+  already `COMPLETED` before this change ships appears in the new list with Download/Delete actions,
+  not just sessions completed after the migration.
+- **Existing tooling still works after `course_id` becomes required (second Goldfish-pass finding):**
+  `pytest` (the full integration suite) and `python scripts/seed_demo.py` both run clean against a
+  migrated database — neither 422s on game creation.
+- **Host-scoped import respects course access (import-route auth clarification):** a host who HOSTs
+  course A cannot import a game JSON file into course B by submitting B's `course_id` on
+  `POST /api/game/games/import` (403, not a silently-created game under B).
 
 ## What to confirm with Leo before implementation
 
-In order, since 1 and 2 change what the other proposed routes and frontend assumptions mean:
+1. ~~`course_id` backfill strategy~~ — **decided**: hybrid inference from `GameSession.course_id`
+   history, placeholder fallback for anything ambiguous; placeholder course is ADMIN-only, no
+   automatic grants. See "Open decisions for Leo," item 1.
+2. ~~`UserGameAccess` disposition~~ — **decided**: clean removal — table dropped, grant/revoke
+   routes and the `UserDetailPage` panel removed, `assert_host_can_use_game` rewritten to check the
+   game's own course instead. See "Open decisions for Leo," item 2.
+3. ~~`my-sessions` route shape~~ — **decided**: new route with `?status=` filter, `my-active-sessions`
+   removed outright (verified: `HomePage.tsx` was its only caller repo-wide). See item 3.
+4. ~~Sign-off on the proposed `/api/game/*` route table~~ — **signed off by Leo, 2026-09-23**: the
+   route table in "Proposed contract" (paths, auth dependency reuse, request/response shapes) is
+   approved as written, no counter-proposal.
 
-1. **`course_id` backfill strategy** for existing `Game` rows (nullable-and-legacy vs. backfilled to
-   a placeholder course) — see "Open decisions for Leo," item 1.
-2. **`UserGameAccess` disposition** once games are course-scoped (keep for legacy games only,
-   deprecate after backfill, or permanently coexist) — item 2.
-3. **Sign-off on the proposed `/api/game/*` route table** in "Proposed contract" (paths, auth
-   dependency reuse, request/response shapes) — or his counter-proposal if he'd rather shape it
-   differently.
-4. **The `my-sessions` endpoint specifically**: new route vs. widening `my-active-sessions` vs.
-   deprecating it — item 3. This is the one piece of the contract with a concrete alternative
-   already written up here (see "Why a new route instead of widening `my-active-sessions` in
-   place"), so it's worth flagging as a specific yes/no rather than folding it into the general
-   route sign-off in (3).
-
-Everything under "Frontend — Host" and "Frontend — Admin" is otherwise ready to implement once
-those four are settled; none of the frontend decisions in this revision (the `my-sessions` action
-table, the shared-vs-personal rationale, the six confirmed question types) are waiting on Leo.
+All four items are now settled. Nothing in this document is still waiting on Leo — "Frontend —
+Host" and "Frontend — Admin," the backend contract, and the two second-Goldfish-pass fixes
+(`tests/integration/conftest.py`, `scripts/seed_demo.py`) are all ready to implement as specified.
