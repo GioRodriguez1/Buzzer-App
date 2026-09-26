@@ -26,9 +26,12 @@ via `models/`, Redis). Functions take an `AsyncSession` and/or `Redis` as argume
   - `bootstrap_admin()` — called from the `main.py` lifespan. Does nothing unless `ADMIN_USERNAME` and
     `ADMIN_PASSWORD` are set; otherwise creates an ADMIN (username lowercased, display name "Admin")
     if none exists yet, retrying every 5 s while the schema is missing or the DB is unreachable.
-- `game_service.py` — room and session lifecycle, who may host or join, scoring, and the game-over
-  summaries. Called by `routers/game` (`create_room`, `get_session_by_code`) and, for everything
-  else, by `websocket/gateway.py`.
+- `game_service.py` — room and session lifecycle, who may host or join, scoring, the game-over
+  summaries, and, as of T4, the shared implementation behind almost every game/question/roster/
+  import route in both `routers/admin` and `routers/game` — both routers call the same functions
+  here with a different auth dependency, rather than each implementing the access check (see
+  `routers/CLAUDE.md`). Called directly by both of those routers, and by `websocket/gateway.py` for
+  everything during a live game.
   - `generate_room_code(redis)` — a 6-char code from an unambiguous alphabet (no 0/O/1/I/L), up to 5
     tries against Redis before giving up with a 409.
   - `score_tiered_distance(...)` / `bucket_click_region(x, y, tier, grid=0.05)` — shared scoring and
@@ -37,9 +40,29 @@ via `models/`, Redis). Functions take an `AsyncSession` and/or `Redis` as argume
     wider one, zero beyond it. `bucket_click_region` snaps a click to a coarse grid cell (default
     5%) so the host's results heatmap has a manageable number of buckets instead of one per exact
     pixel.
-  - `assert_host_can_use_course` / `assert_host_can_use_game` — ADMIN passes if the course or game
-    exists (404 otherwise); a USER needs HOST access to the course and a `user_game_access` row for
-    the game (403 otherwise).
+  - `assert_host_can_use_course` / `assert_host_can_use_game` — ADMIN passes if the course/game
+    exists (404 otherwise); a USER needs HOST role on the course (403 otherwise). As of T4,
+    `assert_host_can_use_game` has no access table of its own: it looks up the game's own
+    `course_id` and delegates to `assert_host_can_use_course`, so course-level HOST access is the
+    only access model (it used to check a separate `user_game_access` row directly; that table and
+    the whole per-game grant concept were removed).
+  - `import_game_bundle(db, user, raw, course_id)` (T4) — parses and validates a `buzzer/game` v1
+    JSON bundle and creates the `Game` (under `course_id`) and its `Question`s; checks the caller may
+    use `course_id` itself (so this is the one call both `admin.import_game` and the host-scoped
+    `game.import_game` need). Raises `ValueError` with a user-facing message on any parse/validation
+    failure; each router translates that into its own `HTTPException`. Contains
+    `_normalize_legacy_options` (rewrites pre-T8 plain-string `multiple_choice`/`multi_select`
+    options into `{type: "text", value}` before validating) and the module-level
+    `_SUPPORTED_IMPORT_VERSION` / `_PROMPT_TAGS` constants.
+  - `list_questions` / `create_question` / `update_question` / `delete_question` /
+    `reorder_questions` / `export_game_bundle` (T4) — question CRUD, reorder and `buzzer/game`
+    export, shared by `admin.py`'s and `game.py`'s equivalents. `update_question` is where the
+    merge-onto-existing-row + re-run-`QuestionCreate.validate_structure` logic lives (see
+    `routers/CLAUDE.md`'s "Only prompt is sanitised" gotcha for the exact trigger conditions).
+  - `list_roster` / `import_roster_rows` / `patch_roster_entry` (T4) — course-based-access wrappers
+    around `roster_service`'s pure row-processing functions, shared by `admin.py`'s and `game.py`'s
+    roster routes. The raw Canvas-CSV upload path (`admin.upload_roster` /
+    `roster_service.process_roster_csv`) has no host-scoped mirror — no frontend calls it.
   - `create_room(db, redis, host, game_id, course_id, max_rooms)` — runs both access checks, enforces
     the concurrent-room limit, then creates the `GameSession` (LOBBY) and the Redis room JSON.
   - `get_session_by_code(db, redis, code)` — returns `(session, redis_state | None)`: the session
@@ -47,7 +70,9 @@ via `models/`, Redis). Functions take an `AsyncSession` and/or `Redis` as argume
   - `start_game` — LOBBY to IN_PROGRESS (409 from any other state, or with no questions), commits at
     once, updates Redis, returns the ordered questions. `complete_game` — sets COMPLETED and
     `completed_at`, commits at once. `abandon_game` — sets ABANDONED and `completed_at`, then deletes
-    the session's Redis keys.
+    the session's Redis keys. Unlike `complete_game`, `abandon_game` does not commit itself — its two
+    real callers (the gateway's abandon-countdown task, wrapped in its auto-commit `_db()`) get that
+    for free; a caller using a plain `AsyncSessionLocal()` session directly must commit explicitly.
   - `authorise_player(db, user, session)` — decides whether a user may join and returns the display
     name to show (rules below).
   - `calculate_score(question, answer_data)` — pure function returning
@@ -73,9 +98,13 @@ via `models/`, Redis). Functions take an `AsyncSession` and/or `Redis` as argume
   - Answers: `mark_answered`, `has_answered`, `get_answered_count`, `increment_answer_dist`,
     `get_answer_dist`, `all_players_answered`.
   - `restore_from_mysql` — unused recovery helper (see "Why two stores" and Gotchas).
-- `roster_service.py` — course roster import, called by `routers/admin`. Both functions return a
-  `RosterUploadResult` (`imported`, `updated`, `deactivated`, `errors`) and follow the same rule:
-  upsert on `(course_id, netid)`, then deactivate everyone else (max 1000 rows).
+- `roster_service.py` — course roster import. `process_roster_csv` is called by `routers/admin`
+  directly (the raw Canvas-CSV upload route, no host-scoped mirror); `process_roster_rows` is
+  called by `game_service.import_roster_rows` (T4), shared by both `admin.py`'s and `game.py`'s
+  roster-import routes (`list_roster` and `patch_roster_entry` query `CourseRoster` directly and
+  don't go through this file). Both functions return a `RosterUploadResult` (`imported`, `updated`,
+  `deactivated`, `errors`) and follow the same rule: upsert on `(course_id, netid)`, then deactivate
+  everyone else (max 1000 rows).
   - `process_roster_csv(db, course_id, bytes)` — reads a Canvas gradebook export: needs the `Student`
     ("Last, First") and `SIS Login ID` ("NETID@WISC.EDU") columns, skips the "Points Possible" row,
     takes the netid from before the `@`, and stores the given name(s) title-cased.
@@ -92,7 +121,8 @@ via `models/`, Redis). Functions take an `AsyncSession` and/or `Redis` as argume
     without a netid when `roster_only` is true. Admin route only.
 - `report_service.py` — `build_session_report(db, session_id)` returns `(filename, html_bytes)`: a
   self-contained HTML page with aggregate stats only, no names or individual scores. Called by
-  `routers/admin`.
+  `routers/admin` and, as of T4, `routers/game` directly (`GET /game/sessions/{id}/report`, a new
+  host-scoped mirror — this report had no host-facing route before T4).
   - Shows the game, course, date, player count and max points; a card per question (type and grading
     badges, time and points, prompt, an answered/correct summary); and a score histogram with the
     average, high and maximum score.
@@ -110,12 +140,17 @@ via `models/`, Redis). Functions take an `AsyncSession` and/or `Redis` as argume
 
 ## How it fits in
 
-Called by `routers/` (`admin`: hashing, roster, exports, report; `game`: rooms, exports; `auth`) and
-by `websocket/gateway.py` (lifecycle, scoring, leaderboards, all Redis state). Every file reads
-`models/`; `game_service` and `roster_service` also import from `schemas/` (`ScoreResult`,
-`RosterUploadResult`). Only `game_service` raises `common/` errors. Services `flush()`; the request's
-`get_db` (or the gateway's `_db()`) commits, except `start_game` and `complete_game`, which commit
-immediately so concurrent handlers in other DB sessions see the new status.
+Called by `routers/` — `admin`: hashing, roster (CSV upload only), export, report, and, as of T4,
+nearly everything else via `game_service` (games, questions, roster import/patch); `game`: rooms,
+export, report, and the same `game_service` game/question/roster/import functions `admin` uses;
+`auth`: `auth_service`. Also called by `websocket/gateway.py` (lifecycle, scoring, leaderboards, all
+Redis state). Every file reads `models/`; `game_service` and `roster_service` also import from
+`schemas/` (`ScoreResult`, `RosterUploadResult`, and, as of T4, `GameCreate`/`QuestionCreate`/
+`QuestionUpdate`/`RosterEntryPatch` from `schemas/admin`). Only `game_service` raises `common/`
+errors. Services `flush()`; the request's `get_db` (or the gateway's `_db()`) commits, except
+`start_game` and `complete_game`, which commit immediately so concurrent handlers in other DB
+sessions see the new status (`abandon_game` does not commit itself either, but relies on its
+caller's wrapper rather than needing an immediate commit for concurrency — see the gotcha below).
 
 `authorise_player` rules: GUEST and ADMIN always pass; a user with a `netid` must be on the course's
 active roster; otherwise a local account needs course access as PLAYER or HOST; else Forbidden.
@@ -184,6 +219,12 @@ tuning and a small per-session state row.
   per key, not atomically, so concurrent creates can overshoot.
 - **`complete_game`'s comment is stale.** It says Redis state is kept 10 more minutes; nothing sets
   that. The gateway writes `status: COMPLETED` into the room JSON, which keeps the 90-min TTL.
+- **`abandon_game` doesn't commit itself.** Unlike `start_game`/`complete_game`, it only `flush()`es.
+  Its real callers (the gateway's `_host_abandon_task`, wrapped in `gateway._db()`'s auto-commit
+  context manager) get the commit for free; calling it against a plain `AsyncSessionLocal()` session
+  directly — e.g. from a one-off script — silently loses the status change unless the caller commits
+  explicitly. Found while testing T4's `my-sessions` route, which needed a genuinely `ABANDONED`
+  session to verify against.
 - **Guests are identified by an unverified email.** `create_guest_user` lowercases it; the same email
   returns the same GUEST user and overwrites its display name. An email belonging to a non-GUEST
   raises `ValueError` (the router maps it to 409).
@@ -194,8 +235,10 @@ tuning and a small per-session state row.
 - **Exports are not formula-safe.** CSV cells are written raw, and guests choose their own display
   name, which the raw session export includes (the Canvas export drops players without a netid by
   default). Both builders raise `ValueError`, not a `common/` error; routers check existence first.
-- **The HTML report embeds `q.prompt` unescaped**, trusting the bleach pass on write. Anything that
-  writes prompts outside `routers/admin` (e.g. seed scripts) bypasses that.
+- **The HTML report embeds `q.prompt` unescaped**, trusting the bleach pass on write. That pass
+  lives in `game_service.create_question`/`update_question` (T4; previously inline in
+  `routers/admin`) — anything that writes prompts through neither of those (e.g. seed scripts,
+  direct DB access) bypasses it.
 - **`bootstrap_admin` can block startup.** It loops every 5 s on `ProgrammingError` / `OperationalError`
   with no limit, so the API does not serve until MySQL is reachable and migrated. Once any ADMIN
   exists the env vars are ignored.
