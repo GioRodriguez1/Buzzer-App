@@ -44,7 +44,7 @@ from ..services import game_service
 from ..services.auth_service import hash_password
 from ..services.export_service import build_canvas_csv, build_session_csv
 from ..services.report_service import build_session_report
-from ..services.roster_service import process_roster_csv, process_roster_rows
+from ..services.roster_service import process_roster_csv
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 logger = structlog.get_logger()
@@ -118,18 +118,10 @@ async def update_course(
 @router.get("/courses/{course_id}/roster", response_model=list[RosterEntryResponse])
 async def list_roster(
     course_id: int,
-    _: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[CourseRoster]:
-    course = await db.get(Course, course_id)
-    if not course:
-        raise NotFoundError(f"Course {course_id} not found")
-    result = await db.execute(
-        select(CourseRoster)
-        .where(CourseRoster.course_id == course_id)
-        .order_by(CourseRoster.full_name)
-    )
-    return result.scalars().all()
+    return await game_service.list_roster(db, user, course_id)
 
 
 @router.post("/courses/{course_id}/roster", response_model=RosterUploadResult)
@@ -150,19 +142,14 @@ async def upload_roster(
 async def import_roster_rows(
     course_id: int,
     payload: RosterImportPayload,
-    _: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> RosterUploadResult:
-    course = await db.get(Course, course_id)
-    if not course:
-        raise NotFoundError(f"Course {course_id} not found")
     rows = [
         {"netid": r.netid, "full_name": r.full_name, "email": r.email}
         for r in payload.rows
     ]
-    result = await process_roster_rows(db, course_id, rows)
-    await db.commit()
-    return result
+    return await game_service.import_roster_rows(db, user, course_id, rows)
 
 
 @router.patch(
@@ -172,27 +159,10 @@ async def patch_roster_entry(
     course_id: int,
     roster_id: int,
     body: RosterEntryPatch,
-    _: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CourseRoster:
-    result = await db.execute(
-        select(CourseRoster).where(
-            CourseRoster.id == roster_id,
-            CourseRoster.course_id == course_id,
-        )
-    )
-    entry = result.scalar_one_or_none()
-    if not entry:
-        raise NotFoundError(f"Roster entry {roster_id} not found in course {course_id}")
-    if body.is_active is not None:
-        entry.is_active = body.is_active
-    if body.netid is not None:
-        entry.netid = body.netid.strip().lower()
-    if body.full_name is not None:
-        entry.full_name = body.full_name.strip()
-    if body.email is not None:
-        entry.email = str(body.email).lower()
-    return entry
+    return await game_service.patch_roster_entry(db, user, course_id, roster_id, body)
 
 
 # ---------------------------------------------------------------------------

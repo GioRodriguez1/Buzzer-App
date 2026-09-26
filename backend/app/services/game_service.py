@@ -20,8 +20,15 @@ from ..models.course import CourseRoster, UserCourseAccess
 from ..models.game import Game, Question, UserGameAccess
 from ..models.session import GameSession, SessionScore
 from ..models.user import User
-from ..schemas.admin import GameCreate, QuestionCreate, QuestionUpdate
+from ..schemas.admin import (
+    GameCreate,
+    QuestionCreate,
+    QuestionUpdate,
+    RosterEntryPatch,
+    RosterUploadResult,
+)
 from ..schemas.game import ScoreResult
+from . import roster_service
 from . import state_service as state
 
 logger = structlog.get_logger()
@@ -427,6 +434,65 @@ async def export_game_bundle(
     filename = f"{safe_title}.json"
     content = json.dumps(bundle, indent=2, ensure_ascii=False).encode()
     return filename, content
+
+
+# ---------------------------------------------------------------------------
+# Roster management — shared by admin.py and the host-scoped game.py routes.
+# Only the three operations Host actually needs (list, JSON-rows import,
+# single-entry patch) are mirrored here; the raw Canvas-CSV upload route
+# (admin.upload_roster / roster_service.process_roster_csv) has no caller in
+# either frontend's RosterPage.tsx — both do the CSV parsing and column
+# mapping client-side and post pre-mapped rows — so it is out of scope.
+# ---------------------------------------------------------------------------
+
+
+async def list_roster(
+    db: AsyncSession, user: User, course_id: int
+) -> list[CourseRoster]:
+    await assert_host_can_use_course(db, user, course_id)
+    result = await db.execute(
+        select(CourseRoster)
+        .where(CourseRoster.course_id == course_id)
+        .order_by(CourseRoster.full_name)
+    )
+    return list(result.scalars().all())
+
+
+async def import_roster_rows(
+    db: AsyncSession, user: User, course_id: int, rows: list[dict[str, str]]
+) -> RosterUploadResult:
+    await assert_host_can_use_course(db, user, course_id)
+    result = await roster_service.process_roster_rows(db, course_id, rows)
+    await db.commit()
+    return result
+
+
+async def patch_roster_entry(
+    db: AsyncSession,
+    user: User,
+    course_id: int,
+    roster_id: int,
+    body: RosterEntryPatch,
+) -> CourseRoster:
+    await assert_host_can_use_course(db, user, course_id)
+    result = await db.execute(
+        select(CourseRoster).where(
+            CourseRoster.id == roster_id,
+            CourseRoster.course_id == course_id,
+        )
+    )
+    entry = result.scalar_one_or_none()
+    if not entry:
+        raise NotFoundError(f"Roster entry {roster_id} not found in course {course_id}")
+    if body.is_active is not None:
+        entry.is_active = body.is_active
+    if body.netid is not None:
+        entry.netid = body.netid.strip().lower()
+    if body.full_name is not None:
+        entry.full_name = body.full_name.strip()
+    if body.email is not None:
+        entry.email = str(body.email).lower()
+    return entry
 
 
 # ---------------------------------------------------------------------------

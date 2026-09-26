@@ -13,7 +13,7 @@ from ..common.dependencies import get_current_user, require_user
 from ..common.exceptions import NotFoundError
 from ..config import settings
 from ..database import get_db
-from ..models.course import Course, UserCourseAccess
+from ..models.course import Course, CourseRoster, UserCourseAccess
 from ..models.game import Game, Question, UserGameAccess
 from ..models.session import GameSession, SessionScore
 from ..models.user import User
@@ -26,6 +26,10 @@ from ..schemas.admin import (
     QuestionReorder,
     QuestionResponse,
     QuestionUpdate,
+    RosterEntryPatch,
+    RosterEntryResponse,
+    RosterImportPayload,
+    RosterUploadResult,
 )
 from ..schemas.game import (
     ActiveSessionItem,
@@ -368,6 +372,50 @@ async def export_game(
         media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# ---------------------------------------------------------------------------
+# Roster management (host-scoped mirror of admin's roster CRUD). Same
+# course-based auth as the routes above — a roster entry is looked up by
+# (roster_id, course_id) together, so an entry belonging to a different
+# course 404s even for a caller who does host that other course.
+# ---------------------------------------------------------------------------
+
+
+@router.get("/courses/{course_id}/roster", response_model=list[RosterEntryResponse])
+async def list_course_roster(
+    course_id: int,
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[CourseRoster]:
+    return await game_service.list_roster(db, user, course_id)
+
+
+@router.post("/courses/{course_id}/roster/import", response_model=RosterUploadResult)
+async def import_course_roster_rows(
+    course_id: int,
+    payload: RosterImportPayload,
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> RosterUploadResult:
+    rows = [
+        {"netid": r.netid, "full_name": r.full_name, "email": r.email}
+        for r in payload.rows
+    ]
+    return await game_service.import_roster_rows(db, user, course_id, rows)
+
+
+@router.patch(
+    "/courses/{course_id}/roster/{roster_id}", response_model=RosterEntryResponse
+)
+async def patch_course_roster_entry(
+    course_id: int,
+    roster_id: int,
+    body: RosterEntryPatch,
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CourseRoster:
+    return await game_service.patch_roster_entry(db, user, course_id, roster_id, body)
 
 
 # ---------------------------------------------------------------------------
