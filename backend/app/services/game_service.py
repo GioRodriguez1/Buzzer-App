@@ -233,7 +233,9 @@ async def _get_game_or_404_for_course_use(
 async def list_questions(db: AsyncSession, user: User, game_id: int) -> list[Question]:
     await _get_game_or_404_for_course_use(db, user, game_id)
     result = await db.execute(
-        select(Question).where(Question.game_id == game_id).order_by(Question.order_index)
+        select(Question)
+        .where(Question.game_id == game_id)
+        .order_by(Question.order_index)
     )
     return list(result.scalars().all())
 
@@ -243,7 +245,9 @@ async def create_question(
 ) -> Question:
     await _get_game_or_404_for_course_use(db, user, game_id)
 
-    clean_prompt = bleach.clean(body.prompt, tags=_PROMPT_TAGS, attributes={}, strip=True)
+    clean_prompt = bleach.clean(
+        body.prompt, tags=_PROMPT_TAGS, attributes={}, strip=True
+    )
 
     if body.order_index is None:
         result = await db.execute(
@@ -400,7 +404,9 @@ async def export_game_bundle(
     game = await _get_game_or_404_for_course_use(db, user, game_id)
 
     result = await db.execute(
-        select(Question).where(Question.game_id == game_id).order_by(Question.order_index)
+        select(Question)
+        .where(Question.game_id == game_id)
+        .order_by(Question.order_index)
     )
     questions = result.scalars().all()
 

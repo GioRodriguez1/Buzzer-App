@@ -257,12 +257,18 @@ async def delete_game(
     from sqlalchemy import delete as sa_delete, select as sa_select
 
     session_ids = (
-        (await db.execute(sa_select(GameSession.id).where(GameSession.game_id == game_id)))
+        (
+            await db.execute(
+                sa_select(GameSession.id).where(GameSession.game_id == game_id)
+            )
+        )
         .scalars()
         .all()
     )
     if session_ids:
-        await db.execute(sa_delete(SessionScore).where(SessionScore.session_id.in_(session_ids)))
+        await db.execute(
+            sa_delete(SessionScore).where(SessionScore.session_id.in_(session_ids))
+        )
     await db.execute(sa_delete(GameSession).where(GameSession.game_id == game_id))
     await db.delete(game)
 
