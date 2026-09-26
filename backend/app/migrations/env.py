@@ -16,7 +16,6 @@ from app.models import (  # noqa: F401
     SessionScore,
     User,
     UserCourseAccess,
-    UserGameAccess,
 )
 from app.database import Base
 

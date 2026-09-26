@@ -11,7 +11,6 @@ from ..database import Base
 
 if TYPE_CHECKING:
     from .course import UserCourseAccess
-    from .game import UserGameAccess
     from .session import GameSession, SessionScore
 
 
@@ -38,9 +37,6 @@ class User(Base):
 
     course_access: Mapped[list[UserCourseAccess]] = relationship(
         "UserCourseAccess", back_populates="user", cascade="all, delete-orphan"
-    )
-    game_access: Mapped[list[UserGameAccess]] = relationship(
-        "UserGameAccess", back_populates="user", cascade="all, delete-orphan"
     )
     hosted_sessions: Mapped[list[GameSession]] = relationship(
         "GameSession", back_populates="host"

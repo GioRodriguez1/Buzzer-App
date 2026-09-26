@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..common.exceptions import ConflictError, ForbiddenError, NotFoundError
 from ..models.course import CourseRoster, UserCourseAccess
-from ..models.game import Game, Question, UserGameAccess
+from ..models.game import Game, Question
 from ..models.session import GameSession, SessionScore
 from ..models.user import User
 from ..schemas.admin import (
@@ -85,21 +85,17 @@ async def assert_host_can_use_course(
 
 
 async def assert_host_can_use_game(db: AsyncSession, user: User, game_id: int) -> None:
-    """Admin can use any game; USER must have an entry in user_game_access."""
-    if user.role == "ADMIN":
-        game = await db.get(Game, game_id)
-        if not game:
-            raise NotFoundError(f"Game {game_id} not found")
-        return
+    """Admin can use any game; USER needs HOST role on the game's own course.
 
-    result = await db.execute(
-        select(UserGameAccess).where(
-            UserGameAccess.user_id == user.id,
-            UserGameAccess.game_id == game_id,
-        )
-    )
-    if not result.scalar_one_or_none():
-        raise ForbiddenError("You do not have access to this game")
+    UserGameAccess (a per-game grant independent of course) is gone (T4, Section 5) —
+    course-based HOST access is now the only access model. "Can you use this game"
+    is simply "are you a HOST of this game's course," delegated to
+    assert_host_can_use_course, per t4-ui-restructuring.md's "Concrete follow-on."
+    """
+    game = await db.get(Game, game_id)
+    if not game:
+        raise NotFoundError(f"Game {game_id} not found")
+    await assert_host_can_use_course(db, user, game.course_id)
 
 
 # ---------------------------------------------------------------------------

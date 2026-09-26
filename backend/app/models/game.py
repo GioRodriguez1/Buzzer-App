@@ -12,7 +12,6 @@ from ..database import Base
 if TYPE_CHECKING:
     from .course import Course
     from .session import GameSession, SessionScore
-    from .user import User, UserGameAccess
 
 
 class Game(Base):
@@ -36,9 +35,6 @@ class Game(Base):
     )
     sessions: Mapped[list[GameSession]] = relationship(
         "GameSession", back_populates="game"
-    )
-    user_access: Mapped[list[UserGameAccess]] = relationship(
-        "UserGameAccess", back_populates="game", cascade="all, delete-orphan"
     )
 
 
@@ -66,17 +62,3 @@ class Question(Base):
     scores: Mapped[list[SessionScore]] = relationship(
         "SessionScore", back_populates="question"
     )
-
-
-class UserGameAccess(Base):
-    __tablename__ = "user_game_access"
-
-    user_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
-    )
-    game_id: Mapped[int] = mapped_column(
-        ForeignKey("games.id", ondelete="CASCADE"), primary_key=True
-    )
-
-    user: Mapped[User] = relationship("User", back_populates="game_access")
-    game: Mapped[Game] = relationship("Game", back_populates="user_access")

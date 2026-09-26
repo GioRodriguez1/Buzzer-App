@@ -14,7 +14,7 @@ from ..common.dependencies import require_admin
 from ..common.exceptions import ConflictError, NotFoundError
 from ..database import get_db
 from ..models.course import Course, CourseRoster, UserCourseAccess
-from ..models.game import Game, Question, UserGameAccess
+from ..models.game import Game, Question
 from ..models.session import GameSession, SessionScore
 from ..models.user import User
 from ..schemas.admin import (
@@ -23,7 +23,6 @@ from ..schemas.admin import (
     CourseCreate,
     CourseResponse,
     CourseUpdate,
-    GameAccessGrant,
     GameCreate,
     GameResponse,
     GameUpdate,
@@ -413,14 +412,10 @@ async def get_user(
     ca_result = await db.execute(
         select(UserCourseAccess).where(UserCourseAccess.user_id == user_id)
     )
-    ga_result = await db.execute(
-        select(UserGameAccess).where(UserGameAccess.user_id == user_id)
-    )
 
     course_access = [
         {"course_id": ca.course_id, "role": ca.role} for ca in ca_result.scalars().all()
     ]
-    game_access = [ga.game_id for ga in ga_result.scalars().all()]
 
     return {
         **{
@@ -437,7 +432,6 @@ async def get_user(
             ]
         },
         "course_access": course_access,
-        "game_access": game_access,
     }
 
 
@@ -540,51 +534,6 @@ async def revoke_course_access(
     if not access:
         raise NotFoundError(
             f"No course access record for user {user_id} / course {course_id}"
-        )
-    await db.delete(access)
-
-
-@router.post("/users/{user_id}/game-access", status_code=204)
-async def grant_game_access(
-    user_id: str,
-    body: GameAccessGrant,
-    _: Annotated[User, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> None:
-    user = await db.get(User, user_id)
-    if not user:
-        raise NotFoundError(f"User {user_id} not found")
-    game = await db.get(Game, body.game_id)
-    if not game:
-        raise NotFoundError(f"Game {body.game_id} not found")
-
-    result = await db.execute(
-        select(UserGameAccess).where(
-            UserGameAccess.user_id == user_id,
-            UserGameAccess.game_id == body.game_id,
-        )
-    )
-    if not result.scalar_one_or_none():
-        db.add(UserGameAccess(user_id=user_id, game_id=body.game_id))
-
-
-@router.delete("/users/{user_id}/game-access/{game_id}", status_code=204)
-async def revoke_game_access(
-    user_id: str,
-    game_id: int,
-    _: Annotated[User, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> None:
-    result = await db.execute(
-        select(UserGameAccess).where(
-            UserGameAccess.user_id == user_id,
-            UserGameAccess.game_id == game_id,
-        )
-    )
-    access = result.scalar_one_or_none()
-    if not access:
-        raise NotFoundError(
-            f"No game access record for user {user_id} / game {game_id}"
         )
     await db.delete(access)
 

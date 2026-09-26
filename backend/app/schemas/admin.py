@@ -394,14 +394,8 @@ class CourseAccessGrant(BaseModel):
     role: str = Field(..., pattern="^(HOST|PLAYER)$")
 
 
-class GameAccessGrant(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    game_id: int
-
-
 class UserWithAccessResponse(UserResponse):
     course_access: list[dict]
-    game_access: list[int]
 
 
 # ---------------------------------------------------------------------------
