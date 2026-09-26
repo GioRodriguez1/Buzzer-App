@@ -43,6 +43,7 @@ from ..schemas.admin import (
     UserUpdate,
     UserWithAccessResponse,
 )
+from ..services import game_service
 from ..services.auth_service import hash_password
 from ..services.export_service import build_canvas_csv, build_session_csv
 from ..services.report_service import build_session_report
@@ -54,24 +55,6 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 logger = structlog.get_logger()
 
 _PROMPT_TAGS = ["b", "i", "br", "u"]
-
-
-def _normalize_legacy_options(q: dict) -> dict:
-    """v1 sample_games.json (T6) stores multiple_choice/multi_select options as plain strings;
-    T8 requires {type: "text", value} (or {type: "image", ...}) per item. Convert in place before
-    validation so import doesn't need a second legacy-shape carve-out in validate_structure."""
-    if q.get("type") not in ("multiple_choice", "multi_select"):
-        return q
-    config = q.get("config")
-    if not isinstance(config, dict):
-        return q
-    opts = config.get("options")
-    if not isinstance(opts, list) or not any(isinstance(o, str) for o in opts):
-        return q
-    normalized_opts = [
-        {"type": "text", "value": o} if isinstance(o, str) else o for o in opts
-    ]
-    return {**q, "config": {**config, "options": normalized_opts}}
 
 
 # ---------------------------------------------------------------------------
@@ -566,88 +549,14 @@ async def export_game(
 async def import_game(
     file: Annotated[UploadFile, File(description="buzzer/game JSON bundle")],
     course_id: Annotated[int, Form(...)],
-    _: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict:
     raw = await file.read()
     try:
-        bundle = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid JSON: {exc}") from exc
-
-    if bundle.get("format") != "buzzer/game":
-        raise HTTPException(status_code=422, detail="Unrecognised file format")
-    version = bundle.get("version")
-    if version != _SUPPORTED_IMPORT_VERSION:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Unsupported version {version!r}; server supports version {_SUPPORTED_IMPORT_VERSION}",
-        )
-
-    game_data = bundle.get("game", {})
-    try:
-        game_meta = GameCreate(**{**game_data, "course_id": course_id})
-    except Exception as exc:
-        raise HTTPException(
-            status_code=422, detail=f"Invalid game metadata: {exc}"
-        ) from exc
-
-    questions_raw = bundle.get("questions", [])
-    validated_questions: list[QuestionCreate] = []
-    for i, q in enumerate(questions_raw):
-        try:
-            # v1 sample_games.json files (T6) predate T8 and store multiple_choice/multi_select
-            # options as plain strings, not the new {type, value}/{type, image} shape — unlike
-            # click_region's imageUrl (below), this one can be losslessly normalized rather than
-            # just tolerated, so do that before validation instead of teaching validate_structure
-            # a second legacy shape.
-            q = _normalize_legacy_options(q)
-            # context={"import": True} lets validate_structure accept a legacy click_region
-            # imageUrl-only question (v1 sample_games.json, T6) with no image — every other
-            # caller (create, update_question's merge) passes no context and stays strict.
-            validated_questions.append(
-                QuestionCreate.model_validate(q, context={"import": True})
-            )
-        except Exception as exc:
-            raise HTTPException(
-                status_code=422, detail=f"Question {i + 1} invalid: {exc}"
-            ) from exc
-
-    game = Game(
-        title=game_meta.title,
-        description=game_meta.description,
-        max_players=game_meta.max_players,
-        course_id=game_meta.course_id,
-    )
-    db.add(game)
-    await db.flush()
-
-    for idx, q in enumerate(validated_questions):
-        clean_prompt = bleach.clean(
-            q.prompt, tags=_PROMPT_TAGS, attributes={}, strip=True
-        )
-        db.add(
-            Question(
-                game_id=game.id,
-                type=q.type,
-                grading_type=q.grading_type,
-                prompt=clean_prompt,
-                prompt_image=q.prompt_image,
-                config=q.config,
-                answer_data=q.answer_data,
-                time_limit_seconds=q.time_limit_seconds,
-                points_value=q.points_value,
-                order_index=idx,
-            )
-        )
-
-    await db.commit()
-    logger.info(
-        "game_imported",
-        game_id=game.id,
-        title=game.title,
-        question_count=len(validated_questions),
-    )
+        game = await game_service.import_game_bundle(db, user, raw, course_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"game_id": game.id}
 
 

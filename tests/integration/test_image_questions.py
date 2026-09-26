@@ -409,6 +409,7 @@ def test_export_import_round_trip_preserves_images(game_setup, base_url, admin_t
     r = httpx.post(
         f"{base_url}/api/admin/games/import",
         files={"file": ("export.json", json.dumps(bundle), "application/json")},
+        data={"course_id": game_setup["course_id"]},
         headers=headers,
         timeout=10.0,
     )
@@ -448,6 +449,12 @@ def test_legacy_sample_game_import_still_works(base_url, admin_token):
     Must still import successfully, with no image, not a 422 — the exact regression this
     feature could have introduced by replacing imageUrl outright."""
     headers = _admin_headers(admin_token)
+    course_id = httpx.post(
+        f"{base_url}/api/admin/courses",
+        json={"name": "Legacy Import Test Course", "semester": "Test"},
+        headers=headers,
+        timeout=10.0,
+    ).json()["id"]
     bundle = {
         "format": "buzzer/game",
         "version": 1,
@@ -477,6 +484,7 @@ def test_legacy_sample_game_import_still_works(base_url, admin_token):
     r = httpx.post(
         f"{base_url}/api/admin/games/import",
         files={"file": ("legacy.json", json.dumps(bundle), "application/json")},
+        data={"course_id": course_id},
         headers=headers,
         timeout=10.0,
     )

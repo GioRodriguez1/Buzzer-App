@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Annotated
 
 import structlog
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,9 +14,10 @@ from ..config import settings
 from ..database import get_db
 from ..models.course import Course, UserCourseAccess
 from ..models.game import Game, Question, UserGameAccess
-from ..models.session import GameSession
+from ..models.session import GameSession, SessionScore
 from ..models.user import User
 from ..redis_client import get_redis
+from ..schemas.admin import GameCreate, GameResponse, GameUpdate
 from ..schemas.game import (
     ActiveSessionItem,
     MyCourseItem,
@@ -150,6 +151,137 @@ async def delete_session(
     await db.commit()
 
     logger.info("session_deleted", session_id=session_id, deleted_by=user.id)
+
+
+# ---------------------------------------------------------------------------
+# Game management (host-scoped mirror of admin's game CRUD — see
+# t4-ui-restructuring.md "Proposed contract"). Course-based access, via
+# game_service.assert_host_can_use_course: ADMIN passes unconditionally (after
+# confirming the course exists), a USER needs HOST role on the game's course.
+# Listing is shared visibility — every game in every course the caller HOSTs,
+# not just games that caller personally created.
+# ---------------------------------------------------------------------------
+
+
+@router.get("/games", response_model=list[GameResponse])
+async def list_games(
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[Game]:
+    if user.role == "ADMIN":
+        result = await db.execute(select(Game).order_by(Game.title))
+        return result.scalars().all()
+
+    result = await db.execute(
+        select(Game)
+        .join(UserCourseAccess, UserCourseAccess.course_id == Game.course_id)
+        .where(
+            UserCourseAccess.user_id == user.id,
+            UserCourseAccess.role == "HOST",
+        )
+        .order_by(Game.title)
+    )
+    return result.scalars().all()
+
+
+@router.post("/games", response_model=GameResponse, status_code=201)
+async def create_game(
+    body: GameCreate,
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Game:
+    await game_service.assert_host_can_use_course(db, user, body.course_id)
+    game = Game(
+        title=body.title,
+        description=body.description,
+        max_players=body.max_players,
+        course_id=body.course_id,
+    )
+    db.add(game)
+    await db.flush()
+    await db.refresh(game)
+    await db.commit()
+    logger.info("game_created", game_id=game.id, title=body.title, host_id=user.id)
+    return game
+
+
+@router.get("/games/{game_id}", response_model=GameResponse)
+async def get_game(
+    game_id: int,
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Game:
+    game = await db.get(Game, game_id)
+    if not game:
+        raise NotFoundError(f"Game {game_id} not found")
+    await game_service.assert_host_can_use_course(db, user, game.course_id)
+    return game
+
+
+@router.put("/games/{game_id}", response_model=GameResponse)
+async def update_game(
+    game_id: int,
+    body: GameUpdate,
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Game:
+    game = await db.get(Game, game_id)
+    if not game:
+        raise NotFoundError(f"Game {game_id} not found")
+    await game_service.assert_host_can_use_course(db, user, game.course_id)
+    if body.course_id is not None and body.course_id != game.course_id:
+        await game_service.assert_host_can_use_course(db, user, body.course_id)
+
+    if body.title is not None:
+        game.title = body.title
+    if body.description is not None:
+        game.description = body.description
+    if body.max_players is not None:
+        game.max_players = body.max_players
+    if body.course_id is not None:
+        game.course_id = body.course_id
+    return game
+
+
+@router.delete("/games/{game_id}", status_code=204)
+async def delete_game(
+    game_id: int,
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    game = await db.get(Game, game_id)
+    if not game:
+        raise NotFoundError(f"Game {game_id} not found")
+    await game_service.assert_host_can_use_course(db, user, game.course_id)
+
+    # Same session/score cleanup as admin.delete_game — game_sessions.game_id is
+    # NOT NULL so SQLAlchemy's default SET-NULL cascade would fail without this.
+    from sqlalchemy import delete as sa_delete, select as sa_select
+
+    session_ids = (
+        (await db.execute(sa_select(GameSession.id).where(GameSession.game_id == game_id)))
+        .scalars()
+        .all()
+    )
+    if session_ids:
+        await db.execute(sa_delete(SessionScore).where(SessionScore.session_id.in_(session_ids)))
+    await db.execute(sa_delete(GameSession).where(GameSession.game_id == game_id))
+    await db.delete(game)
+
+
+@router.post("/games/import", status_code=201)
+async def import_game(
+    file: Annotated[UploadFile, File(description="buzzer/game JSON bundle")],
+    course_id: Annotated[int, Form(...)],
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict:
+    raw = await file.read()
+    try:
+        game = await game_service.import_game_bundle(db, user, raw, course_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"game_id": game.id}
 
 
 # ---------------------------------------------------------------------------

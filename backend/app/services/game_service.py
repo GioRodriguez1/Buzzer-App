@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import math
 import secrets
 import uuid
 from datetime import datetime, timezone
 
+import bleach
 import structlog
 from rapidfuzz.distance import Levenshtein
 from redis.asyncio import Redis
@@ -17,6 +19,7 @@ from ..models.course import CourseRoster, UserCourseAccess
 from ..models.game import Game, Question, UserGameAccess
 from ..models.session import GameSession, SessionScore
 from ..models.user import User
+from ..schemas.admin import GameCreate, QuestionCreate
 from ..schemas.game import ScoreResult
 from . import state_service as state
 
@@ -25,6 +28,11 @@ logger = structlog.get_logger()
 # Character set from spec: unambiguous alphanumeric (no 0/O/1/I/L)
 _ROOM_CHARSET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 _MAX_CODE_ATTEMPTS = 5
+
+# buzzer/game import bundle format — shared by admin.import_game and the host-scoped
+# game.import_game route (see import_game_bundle below).
+_SUPPORTED_IMPORT_VERSION = 1
+_PROMPT_TAGS = ["b", "i", "br", "u"]
 
 
 # ---------------------------------------------------------------------------
@@ -84,6 +92,120 @@ async def assert_host_can_use_game(db: AsyncSession, user: User, game_id: int) -
     )
     if not result.scalar_one_or_none():
         raise ForbiddenError("You do not have access to this game")
+
+
+# ---------------------------------------------------------------------------
+# Game import (buzzer/game v1 bundle)
+# ---------------------------------------------------------------------------
+
+
+def _normalize_legacy_options(q: dict) -> dict:
+    """v1 sample_games.json (T6) stores multiple_choice/multi_select options as plain strings;
+    T8 requires {type: "text", value} (or {type: "image", ...}) per item. Convert in place before
+    validation so import doesn't need a second legacy-shape carve-out in validate_structure."""
+    if q.get("type") not in ("multiple_choice", "multi_select"):
+        return q
+    config = q.get("config")
+    if not isinstance(config, dict):
+        return q
+    opts = config.get("options")
+    if not isinstance(opts, list) or not any(isinstance(o, str) for o in opts):
+        return q
+    normalized_opts = [
+        {"type": "text", "value": o} if isinstance(o, str) else o for o in opts
+    ]
+    return {**q, "config": {**config, "options": normalized_opts}}
+
+
+async def import_game_bundle(
+    db: AsyncSession, user: User, raw: bytes, course_id: int
+) -> Game:
+    """
+    Parse a buzzer/game v1 JSON bundle and create a Game (under course_id) and its
+    questions. Shared by admin.import_game and the host-scoped game.import_game — the
+    only difference between callers is which auth dependency gated the request; this
+    function checks the caller may use course_id itself (assert_host_can_use_course is a
+    no-op access check for ADMIN beyond confirming the course exists, and a real HOST
+    check for a USER), so neither router needs its own copy of that check.
+
+    Raises ValueError with a user-facing message on any parse/validation failure —
+    callers translate that into their own HTTP error shape (matching the pre-T4 behavior
+    of a 422 with that message as `detail`).
+    """
+    await assert_host_can_use_course(db, user, course_id)
+
+    try:
+        bundle = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON: {exc}") from exc
+
+    if bundle.get("format") != "buzzer/game":
+        raise ValueError("Unrecognised file format")
+    version = bundle.get("version")
+    if version != _SUPPORTED_IMPORT_VERSION:
+        raise ValueError(
+            f"Unsupported version {version!r}; server supports version "
+            f"{_SUPPORTED_IMPORT_VERSION}"
+        )
+
+    game_data = bundle.get("game", {})
+    try:
+        game_meta = GameCreate(**{**game_data, "course_id": course_id})
+    except Exception as exc:
+        raise ValueError(f"Invalid game metadata: {exc}") from exc
+
+    questions_raw = bundle.get("questions", [])
+    validated_questions: list[QuestionCreate] = []
+    for i, q in enumerate(questions_raw):
+        try:
+            # context={"import": True} lets validate_structure accept a legacy click_region
+            # imageUrl-only question (v1 sample_games.json, T6) with no image — every other
+            # caller (create, update_question's merge) passes no context and stays strict.
+            q = _normalize_legacy_options(q)
+            validated_questions.append(
+                QuestionCreate.model_validate(q, context={"import": True})
+            )
+        except Exception as exc:
+            raise ValueError(f"Question {i + 1} invalid: {exc}") from exc
+
+    game = Game(
+        title=game_meta.title,
+        description=game_meta.description,
+        max_players=game_meta.max_players,
+        course_id=game_meta.course_id,
+    )
+    db.add(game)
+    await db.flush()
+
+    for idx, q in enumerate(validated_questions):
+        clean_prompt = bleach.clean(
+            q.prompt, tags=_PROMPT_TAGS, attributes={}, strip=True
+        )
+        db.add(
+            Question(
+                game_id=game.id,
+                type=q.type,
+                grading_type=q.grading_type,
+                prompt=clean_prompt,
+                prompt_image=q.prompt_image,
+                config=q.config,
+                answer_data=q.answer_data,
+                time_limit_seconds=q.time_limit_seconds,
+                points_value=q.points_value,
+                order_index=idx,
+            )
+        )
+
+    await db.commit()
+    await db.refresh(game)
+    logger.info(
+        "game_imported",
+        game_id=game.id,
+        title=game.title,
+        question_count=len(validated_questions),
+        course_id=course_id,
+    )
+    return game
 
 
 # ---------------------------------------------------------------------------
