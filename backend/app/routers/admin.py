@@ -181,9 +181,14 @@ async def list_games(
 @router.post("/games", response_model=GameResponse, status_code=201)
 async def create_game(
     body: GameCreate,
-    _: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Game:
+    # Confirms course_id refers to a real course before the FK-constrained insert —
+    # ADMIN always passes this check, but it still 404s on a bad id instead of
+    # falling through to a raw IntegrityError. Same check every other course_id-
+    # accepting route (host-scoped and import) already runs.
+    await game_service.assert_host_can_use_course(db, user, body.course_id)
     game = Game(
         title=body.title,
         description=body.description,
@@ -214,12 +219,18 @@ async def get_game(
 async def update_game(
     game_id: int,
     body: GameUpdate,
-    _: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Game:
     game = await db.get(Game, game_id)
     if not game:
         raise NotFoundError(f"Game {game_id} not found")
+    if body.course_id is not None:
+        # Same reasoning as create_game above: without this, a bad course_id sets
+        # game.course_id in memory, the response serializes that value, and only
+        # then does the FK constraint fail at commit — the client sees a 200 with
+        # a course_id that was never actually persisted.
+        await game_service.assert_host_can_use_course(db, user, body.course_id)
     if body.title is not None:
         game.title = body.title
     if body.description is not None:
