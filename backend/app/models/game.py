@@ -51,6 +51,7 @@ class Question(Base):
         Enum("ACCURACY", "COMPLETENESS", name="grading_type"), nullable=False
     )
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    prompt_image: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
     config: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     answer_data: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     time_limit_seconds: Mapped[int] = mapped_column(Integer, default=30, nullable=False)

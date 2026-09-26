@@ -31,8 +31,13 @@ Subdirectories (each has its own `CLAUDE.md` with per-file detail):
 
 TypeScript-only definitions for the data the host exchanges with the server over socket.io. No runtime code.
 
-- **Event payloads:** `SyncStatePayload` (status `LOBBY | IN_PROGRESS | COMPLETED | ABANDONED`, player list and count, optional `questionPhase`, `currentQuestion`, `questionLocked`, `timerRemainingSeconds`), `PlayerJoinedPayload`, `PlayerLeftPayload`, `QuestionPayload`, `AnswerStatusPayload`, `AnswerPhaseEndedPayload`, `HostResultsPayload`, `HostGameOverPayload`.
-- **Supporting types:** `PlayerInfo`, `AnswerReveal` (discriminated union on `type`: `multiple_choice`, `true_false`, `fill_in_the_blank`, `completeness`, `multi_select`, and, as of T7, `numeric_estimate` and `click_region`, plus a final `Record<string, never>` empty-object member), `HostQuestionSummaryItem`, `LeaderboardEntry`.
+- **Event payloads:** `SyncStatePayload` (status `LOBBY | IN_PROGRESS | COMPLETED | ABANDONED`, player list and count, optional `questionPhase`, `currentQuestion`, `questionLocked`, `timerRemainingSeconds`), `PlayerJoinedPayload`, `PlayerLeftPayload`, `QuestionPayload` (gained `promptImage: ImageValue | null` in T8), `AnswerStatusPayload`, `AnswerPhaseEndedPayload`, `HostResultsPayload`, `HostGameOverPayload`.
+- **Supporting types:** `PlayerInfo`, `AnswerReveal` (discriminated union on `type`: `multiple_choice`, `true_false`, `fill_in_the_blank`, `completeness`, `multi_select`, and, as of T7, `numeric_estimate` and `click_region`, plus a final `Record<string, never>` empty-object member), `HostQuestionSummaryItem` (gained `promptImage` in T8), `LeaderboardEntry`.
+- **T8 image types:** `ImageValue` (`{data: <raw base64, never a "data:" URI>, contentType}`) and
+  `OptionItem` (`string | {type: "text", value} | {type: "image", data, contentType}` — the plain-
+  string branch is a question saved before T8 and never re-edited since; `config` passes through
+  the socket verbatim, no server-side migration). `config.options` is now `OptionItem[]`, and
+  `config.imageUrl` (click_region) was replaced by `config.image: ImageValue`.
 - **`HostPhase`:** `'lobby' | 'question' | 'results' | 'gameover'`, which is the `phase` value kept in `GameLayout`.
 - A comment on `QuestionPayload.startedAt` says it is "only present in sync_state reconnect payloads"; `QuestionPage` uses it to compute the remaining time.
 

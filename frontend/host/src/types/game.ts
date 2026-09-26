@@ -32,6 +32,18 @@ export type QuestionType =
   | 'click_region'
   | 'numeric_estimate';
 
+// The one canonical embedded-image shape (backend schemas/admin.py): data is raw base64, never
+// a "data:" URI. Build the URI at render time: `data:${contentType};base64,${data}`.
+export interface ImageValue { data: string; contentType: string }
+
+// An option is normally {type, value|...}, but a question saved before T8 shipped and never
+// re-edited since still has plain-string options — config passes through the socket verbatim,
+// with no server-side migration, so both shapes can arrive.
+export type OptionItem =
+  | string
+  | { type: 'text'; value: string }
+  | { type: 'image'; data: string; contentType: string };
+
 export interface QuestionPayload {
   questionId: number;
   questionNumber: number;
@@ -39,7 +51,8 @@ export interface QuestionPayload {
   type: QuestionType;
   gradingType: 'ACCURACY' | 'COMPLETENESS';
   prompt: string;
-  config: { options?: string[]; maxLength?: number; imageUrl?: string; unit?: string };
+  promptImage: ImageValue | null;
+  config: { options?: OptionItem[]; maxLength?: number; image?: ImageValue; unit?: string };
   timeLimitSeconds: number;
   pointsValue: number;
   editDistance?: number;
@@ -100,9 +113,10 @@ export interface HostQuestionSummaryItem {
   questionId: number;
   questionNumber: number;
   prompt: string;
+  promptImage: ImageValue | null;
   type: QuestionType;
   gradingType: 'ACCURACY' | 'COMPLETENESS';
-  config: { options?: string[]; maxLength?: number; imageUrl?: string; unit?: string };
+  config: { options?: OptionItem[]; maxLength?: number; image?: ImageValue; unit?: string };
   pointsValue: number;
   answerReveal: AnswerReveal;
   answerDistribution: Record<string, number>;

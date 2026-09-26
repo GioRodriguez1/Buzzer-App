@@ -58,7 +58,8 @@ via `models/`, Redis). Functions take an `AsyncSession` and/or `Redis` as argume
     players with at least one score row).
   - `get_player_question_summary` / `get_host_question_summary` — per-question breakdowns for the two
     `game_over` payloads: a player's own answer, points and time; and, for the host, the answer
-    reveal, answer distribution, answered/correct counts and average time.
+    reveal, answer distribution, answered/correct counts and average time. Both also carry
+    `promptImage` (T8) alongside `prompt`, which they already carried.
 - `state_service.py` — every Redis read and write for live game state, and the owner of the key
   formats (though `game_service` and `routers/health` also build `room:` keys themselves). Layout,
   from the file's docstring: `room:{code}` (JSON, 90-min rolling TTL) and
@@ -99,7 +100,12 @@ via `models/`, Redis). Functions take an `AsyncSession` and/or `Redis` as argume
     multi_select, click_region or numeric_estimate — the type-badge map and chart dispatch here were
     not updated for T7's two new types (see Gotchas), unlike the Host app's live results screen,
     which does render a heatmap and a histogram for them. Answer distributions are rebuilt from
-    `session_scores.answer_data`, because Redis may have expired.
+    `session_scores.answer_data`, because Redis may have expired. The multiple_choice bar chart's
+    option labels (`_render_option_label`, T8) do handle the new `{type: "text"/"image", ...}`
+    option shape — an image option renders as a small inline `<img>` (a `data:` URI built from
+    `data`/`contentType`) rather than crashing or printing a Python dict repr — but this report still
+    shows neither `prompt_image` nor any image for the three chart-less types, which stays an
+    accepted gap, not something T8 was asked to fix.
 - `__init__.py` — empty.
 
 ## How it fits in

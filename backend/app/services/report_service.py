@@ -133,6 +133,28 @@ def _build_histogram(scores: list[float], max_possible: float) -> list[dict]:
 _OPTION_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
+def _render_option_label(opt: object) -> str:
+    """One option's text, or a small inline thumbnail, as safe HTML (this report inserts labels
+    unescaped, so the caller must not double-escape). Matches the {type: "text"/"image", ...}
+    shape option items now carry; also tolerates a plain string, from a question saved before
+    T8 and never re-edited since. Base64's own charset has no HTML metacharacters, so embedding
+    it directly in the src attribute needs no extra escaping."""
+    if (
+        isinstance(opt, dict)
+        and opt.get("type") == "image"
+        and opt.get("data")
+        and opt.get("contentType")
+    ):
+        content_type = _esc(opt["contentType"])
+        return (
+            f'<img src="data:{content_type};base64,{opt["data"]}" '
+            f'style="max-height:22px;max-width:60px;vertical-align:middle;border-radius:4px">'
+        )
+    if isinstance(opt, dict):
+        return _esc(opt.get("value", ""))
+    return _esc(opt)
+
+
 def _render_bar_chart(
     q: Question, dist: dict[str, int], reveal: dict, total_players: int
 ) -> str:
@@ -141,7 +163,7 @@ def _render_bar_chart(
     if q.type == "multiple_choice":
         bars = [
             {
-                "label": f"{_OPTION_LETTERS[i]} {_esc(opt)}",
+                "label": f"{_OPTION_LETTERS[i]} {_render_option_label(opt)}",
                 "count": dist.get(str(i), 0),
                 "correct": (i in reveal.get("correctIndices", []))
                 if reveal.get("type") == "multiple_choice"

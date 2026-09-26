@@ -14,7 +14,8 @@ files. This is what Alembic autogenerates from; API/wire shapes live in `schemas
   `is_active`, unique on `(course_id, netid)`); `UserCourseAccess` (composite PK user+course,
   per-course `role` HOST / PLAYER).
 - `game.py` — `Game` (title, description, `max_players` default 150); `Question` (free-form `type`
-  string, `grading_type` ACCURACY / COMPLETENESS, `prompt`, JSON `config` and `answer_data`,
+  string, `grading_type` ACCURACY / COMPLETENESS, `prompt`, nullable JSON `prompt_image`
+  (`{data: <base64>, contentType}`, added migration 004 for T8), JSON `config` and `answer_data`,
   `time_limit_seconds` default 30, float `points_value`, `order_index`); `UserGameAccess`
   (composite PK user+game, no role column).
 - `session.py` — `GameSession` (UUID id, unique 6-char `room_code`, game, course, nullable host,

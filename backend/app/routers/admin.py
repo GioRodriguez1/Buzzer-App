@@ -55,6 +55,25 @@ logger = structlog.get_logger()
 
 _PROMPT_TAGS = ["b", "i", "br", "u"]
 
+
+def _normalize_legacy_options(q: dict) -> dict:
+    """v1 sample_games.json (T6) stores multiple_choice/multi_select options as plain strings;
+    T8 requires {type: "text", value} (or {type: "image", ...}) per item. Convert in place before
+    validation so import doesn't need a second legacy-shape carve-out in validate_structure."""
+    if q.get("type") not in ("multiple_choice", "multi_select"):
+        return q
+    config = q.get("config")
+    if not isinstance(config, dict):
+        return q
+    opts = config.get("options")
+    if not isinstance(opts, list) or not any(isinstance(o, str) for o in opts):
+        return q
+    normalized_opts = [
+        {"type": "text", "value": o} if isinstance(o, str) else o for o in opts
+    ]
+    return {**q, "config": {**config, "options": normalized_opts}}
+
+
 # ---------------------------------------------------------------------------
 # Courses
 # ---------------------------------------------------------------------------
@@ -345,6 +364,7 @@ async def create_question(
         type=body.type,
         grading_type=body.grading_type,
         prompt=clean_prompt,
+        prompt_image=body.prompt_image,
         config=body.config,
         answer_data=body.answer_data,
         time_limit_seconds=body.time_limit_seconds,
@@ -373,15 +393,24 @@ async def update_question(
     if not question:
         raise NotFoundError(f"Question {question_id} not found in game {game_id}")
 
+    # prompt_image is nullable and has a real "clear it" affordance in the Admin editor (unlike
+    # config/answer_data, which are never sent as explicit null) — `body.prompt_image is not None`
+    # can't tell "omitted" from "explicitly set to null", so a PUT clearing an image would silently
+    # no-op instead of clearing it. model_fields_set distinguishes the two.
+    prompt_image_provided = "prompt_image" in body.model_fields_set
+
     # PUT/POST validation symmetry: re-run the same structural check create() runs whenever a
     # field that check depends on is being changed. grading_type must trigger this too, not just
     # type/config/answer_data — flipping grading_type alone can leave a stale answer_data from
-    # the question's previous grading mode.
+    # the question's previous grading mode. prompt_image must trigger it too: a PUT that sets only
+    # prompt_image touches none of the other fields, so without this it would skip validation
+    # (and bogus image data) entirely.
     if (
         body.type is not None
         or body.grading_type is not None
         or body.config is not None
         or body.answer_data is not None
+        or prompt_image_provided
     ):
         merged = {
             "type": body.type if body.type is not None else question.type,
@@ -391,6 +420,9 @@ async def update_question(
                 else question.grading_type
             ),
             "prompt": body.prompt if body.prompt is not None else question.prompt,
+            "prompt_image": (
+                body.prompt_image if prompt_image_provided else question.prompt_image
+            ),
             "config": body.config if body.config is not None else question.config,
             "answer_data": (
                 body.answer_data
@@ -421,6 +453,8 @@ async def update_question(
         question.prompt = bleach.clean(
             body.prompt, tags=_PROMPT_TAGS, attributes={}, strip=True
         )
+    if prompt_image_provided:
+        question.prompt_image = body.prompt_image
     if body.config is not None:
         question.config = body.config
     if body.answer_data is not None:
@@ -503,6 +537,7 @@ async def export_game(
                 "type": q.type,
                 "grading_type": q.grading_type,
                 "prompt": q.prompt,
+                "prompt_image": q.prompt_image,
                 "config": q.config,
                 "answer_data": q.answer_data,
                 "time_limit_seconds": q.time_limit_seconds,
@@ -555,7 +590,18 @@ async def import_game(
     validated_questions: list[QuestionCreate] = []
     for i, q in enumerate(questions_raw):
         try:
-            validated_questions.append(QuestionCreate(**q))
+            # v1 sample_games.json files (T6) predate T8 and store multiple_choice/multi_select
+            # options as plain strings, not the new {type, value}/{type, image} shape — unlike
+            # click_region's imageUrl (below), this one can be losslessly normalized rather than
+            # just tolerated, so do that before validation instead of teaching validate_structure
+            # a second legacy shape.
+            q = _normalize_legacy_options(q)
+            # context={"import": True} lets validate_structure accept a legacy click_region
+            # imageUrl-only question (v1 sample_games.json, T6) with no image — every other
+            # caller (create, update_question's merge) passes no context and stays strict.
+            validated_questions.append(
+                QuestionCreate.model_validate(q, context={"import": True})
+            )
         except Exception as exc:
             raise HTTPException(
                 status_code=422, detail=f"Question {i + 1} invalid: {exc}"
@@ -579,6 +625,7 @@ async def import_game(
                 type=q.type,
                 grading_type=q.grading_type,
                 prompt=clean_prompt,
+                prompt_image=q.prompt_image,
                 config=q.config,
                 answer_data=q.answer_data,
                 time_limit_seconds=q.time_limit_seconds,
