@@ -1,0 +1,119 @@
+{
+  "format": "buzzer/game",
+  "version": 1,
+  "game": {
+    "title": "Music & Movies Showdown",
+    "description": "A fast-paced pop-culture trivia night mixing music history and movie trivia. Suitable for parties and casual social gatherings.",
+    "max_players": 150
+  },
+  "questions": [
+    {
+      "type": "multiple_choice",
+      "grading_type": "ACCURACY",
+      "prompt": "Which film won the Academy Award for Best Picture for movies released in 1994?",
+      "config": { "options": ["Forrest Gump", "Pulp Fiction", "The Shawshank Redemption", "Speed"] },
+      "answer_data": { "answer_points": [1, 0, 0, 0] },
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "true_false",
+      "grading_type": "ACCURACY",
+      "prompt": "The Beatles were formed in Liverpool, England.",
+      "config": {},
+      "answer_data": { "answer_points": { "true": 1, "false": 0 } },
+      "time_limit_seconds": 10,
+      "points_value": 1.0
+    },
+    {
+      "type": "fill_in_the_blank",
+      "grading_type": "ACCURACY",
+      "prompt": "Who directed the 1975 movie 'Jaws'?",
+      "config": {},
+      "answer_data": { "acceptedAnswers": ["Steven Spielberg", "Spielberg"], "answerPoints": [1, 1], "editDistance": 1 },
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "multi_select",
+      "grading_type": "ACCURACY",
+      "prompt": "Which of these movies were made by Pixar? Select all that apply.",
+      "config": { "options": ["Toy Story", "Shrek", "Finding Nemo", "Frozen", "Up"] },
+      "answer_data": { "answer_points": [1, -1, 1, -1, 1] },
+      "time_limit_seconds": 25,
+      "points_value": 3.0
+    },
+    {
+      "type": "numeric_estimate",
+      "grading_type": "ACCURACY",
+      "prompt": "In what year was the movie 'Titanic' (starring Leonardo DiCaprio and Kate Winslet) released?",
+      "config": { "unit": "" },
+      "answer_data": { "correctValue": 1997, "fullCreditTolerance": 0, "partialCreditTolerance": 2, "partialCreditRatio": 0.5 },
+      "time_limit_seconds": 20,
+      "points_value": 2.0
+    },
+    {
+      "type": "multiple_choice",
+      "grading_type": "ACCURACY",
+      "prompt": "Which streaming service originally produced 'Stranger Things'?",
+      "config": { "options": ["Netflix", "Hulu", "Amazon Prime Video", "Disney+"] },
+      "answer_data": { "answer_points": [1, 0, 0, 0] },
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "fill_in_the_blank",
+      "grading_type": "ACCURACY",
+      "prompt": "What band performed 'Bohemian Rhapsody'?",
+      "config": {},
+      "answer_data": { "acceptedAnswers": ["Queen"], "answerPoints": [1], "editDistance": 1 },
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "true_false",
+      "grading_type": "ACCURACY",
+      "prompt": "'Titanic' (1997) won 11 Academy Awards.",
+      "config": {},
+      "answer_data": { "answer_points": { "true": 1, "false": 0 } },
+      "time_limit_seconds": 10,
+      "points_value": 1.0
+    },
+    {
+      "type": "multiple_choice",
+      "grading_type": "ACCURACY",
+      "prompt": "Which album is Michael Jackson's best-selling album?",
+      "config": { "options": ["Thriller", "Bad", "Off the Wall", "Dangerous"] },
+      "answer_data": { "answer_points": [1, 0, 0, 0] },
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "true_false",
+      "grading_type": "ACCURACY",
+      "prompt": "MTV (Music Television) launched in 1981.",
+      "config": {},
+      "answer_data": { "answer_points": { "true": 1, "false": 0 } },
+      "time_limit_seconds": 10,
+      "points_value": 1.0
+    },
+    {
+      "type": "click_region",
+      "grading_type": "COMPLETENESS",
+      "prompt": "Tap whichever mood matches you tonight! (Any tap counts — placeholder image, swap the URL for a real one before running this at an event.)",
+      "config": { "imageUrl": "https://placehold.co/800x400/1e293b/f8fafc?text=Hyped+%7C+Sleepy+%7C+Movie+Mode+%7C+Dance+Mode" },
+      "answer_data": {},
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "fill_in_the_blank",
+      "grading_type": "COMPLETENESS",
+      "prompt": "What's your all-time favorite movie?",
+      "config": {},
+      "answer_data": {},
+      "time_limit_seconds": 20,
+      "points_value": 1.0
+    }
+  ]
+}

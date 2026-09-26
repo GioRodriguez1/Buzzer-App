@@ -86,6 +86,15 @@
       },
       "time_limit_seconds": 20,
       "points_value": 2.0
+    },
+    {
+      "type": "fill_in_the_blank",
+      "grading_type": "COMPLETENESS",
+      "prompt": "Name one country you'd love to visit someday.",
+      "config": {},
+      "answer_data": {},
+      "time_limit_seconds": 20,
+      "points_value": 1.0
     }
   ]
 }
