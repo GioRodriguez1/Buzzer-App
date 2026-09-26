@@ -4,8 +4,8 @@ import io
 from typing import Annotated
 
 import structlog
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,7 +14,7 @@ from ..common.exceptions import NotFoundError
 from ..config import settings
 from ..database import get_db
 from ..models.course import Course, CourseRoster, UserCourseAccess
-from ..models.game import Game, Question, UserGameAccess
+from ..models.game import Game, Question
 from ..models.session import GameSession, SessionScore
 from ..models.user import User
 from ..redis_client import get_redis
@@ -32,15 +32,15 @@ from ..schemas.admin import (
     RosterUploadResult,
 )
 from ..schemas.game import (
-    ActiveSessionItem,
     MyCourseItem,
-    MyGameItem,
+    MySessionItem,
     RoomCreateRequest,
     RoomCreateResponse,
     RoomInfoResponse,
 )
 from ..services import game_service
 from ..services import state_service as state
+from ..services.report_service import build_session_report
 
 router = APIRouter(prefix="/game", tags=["game"])
 logger = structlog.get_logger()
@@ -84,42 +84,27 @@ async def my_courses(
     ]
 
 
-@router.get("/my-games", response_model=list[MyGameItem])
-async def my_games(
+@router.get("/my-sessions", response_model=list[MySessionItem])
+async def my_sessions(
     user: Annotated[User, Depends(require_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> list[Game]:
-    """
-    Returns games the authenticated user can run.
-    ADMIN sees all games; USER sees games from user_game_access.
-    """
-    if user.role == "ADMIN":
-        result = await db.execute(select(Game).order_by(Game.title))
-        return result.scalars().all()
-
-    result = await db.execute(
-        select(Game)
-        .join(UserGameAccess, UserGameAccess.game_id == Game.id)
-        .where(UserGameAccess.user_id == user.id)
-        .order_by(Game.title)
-    )
-    return result.scalars().all()
-
-
-@router.get("/my-active-sessions", response_model=list[ActiveSessionItem])
-async def my_active_sessions(
-    user: Annotated[User, Depends(require_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
+    status: str | None = Query(
+        None, description="Filter by status (LOBBY, IN_PROGRESS, COMPLETED, ABANDONED)"
+    ),
 ) -> list[dict]:
-    """Returns LOBBY/IN_PROGRESS sessions hosted by the current user."""
-    result = await db.execute(
+    """
+    Returns the caller's own sessions (any status), newest first — personally scoped on
+    host_user_id, same as the my-active-sessions route this replaces (see
+    t4-ui-restructuring.md, "Session history: course-shared vs. personally scoped").
+    """
+    query = (
         select(GameSession)
-        .where(
-            GameSession.host_user_id == user.id,
-            GameSession.status.in_(["LOBBY", "IN_PROGRESS"]),
-        )
+        .where(GameSession.host_user_id == user.id)
         .order_by(GameSession.created_at.desc())
     )
+    if status:
+        query = query.where(GameSession.status == status)
+    result = await db.execute(query)
     sessions = result.scalars().all()
 
     rows = []
@@ -615,5 +600,31 @@ async def export_session_scores(
     return StreamingResponse(
         iter([content]),
         media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/sessions/{session_id}/report")
+async def session_report(
+    session_id: str,
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    """Download a standalone HTML report for a session (aggregate stats, no PII).
+    Mirrors admin.session_report; accessible by the session host or an admin — same
+    check export_session_scores above already uses."""
+    session = await db.get(GameSession, session_id)
+    if not session:
+        raise NotFoundError(f"Session {session_id} not found")
+
+    if user.role != "ADMIN" and session.host_user_id != user.id:
+        from ..common.exceptions import ForbiddenError
+
+        raise ForbiddenError("Only the session host can view this report")
+
+    filename, content = await build_session_report(db, session_id)
+    return Response(
+        content=content,
+        media_type="text/html",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

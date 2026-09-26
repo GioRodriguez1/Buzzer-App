@@ -43,7 +43,7 @@ class RoomCreateResponse(BaseModel):
     session_id: str
 
 
-class ActiveSessionItem(BaseModel):
+class MySessionItem(BaseModel):
     session_id: str
     room_code: str
     status: str
@@ -74,14 +74,6 @@ class MyCourseItem(BaseModel):
     name: str
     semester: str
     role: str  # HOST (always, for this endpoint)
-
-
-class MyGameItem(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    title: str
-    description: str
-    max_players: int
 
 
 # ---------------------------------------------------------------------------
