@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
+import { Gamepad2, ListChecks, Users } from 'lucide-react';
 import { api } from '../lib/api';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardHeader } from '../components/ui/card';
@@ -74,6 +75,29 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center p-4 gap-4">
+      <nav className="w-full max-w-lg flex gap-2">
+        <Link
+          to="/home"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-indigo-600 text-white"
+        >
+          <Gamepad2 size={14} /> Play
+        </Link>
+        <Link
+          to="/games"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 hover:text-slate-100"
+        >
+          <ListChecks size={14} /> Manage Games
+        </Link>
+        <button
+          onClick={() => courseId && navigate(`/courses/${courseId}/roster`)}
+          disabled={!courseId}
+          title={!courseId ? 'Select a course below first' : undefined}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 hover:text-slate-100 disabled:opacity-50 disabled:pointer-events-none"
+        >
+          <Users size={14} /> Roster
+        </button>
+      </nav>
+
       {activeSessions.length > 0 && (
         <Card className="w-full max-w-lg border-amber-500/40">
           <CardHeader>
