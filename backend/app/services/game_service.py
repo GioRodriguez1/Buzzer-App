@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 import bleach
 import structlog
+from pydantic import ValidationError
 from rapidfuzz.distance import Levenshtein
 from redis.asyncio import Redis
 from sqlalchemy import select
@@ -19,7 +20,7 @@ from ..models.course import CourseRoster, UserCourseAccess
 from ..models.game import Game, Question, UserGameAccess
 from ..models.session import GameSession, SessionScore
 from ..models.user import User
-from ..schemas.admin import GameCreate, QuestionCreate
+from ..schemas.admin import GameCreate, QuestionCreate, QuestionUpdate
 from ..schemas.game import ScoreResult
 from . import state_service as state
 
@@ -206,6 +207,226 @@ async def import_game_bundle(
         course_id=course_id,
     )
     return game
+
+
+# ---------------------------------------------------------------------------
+# Question CRUD + export — shared by admin.py and the host-scoped game.py
+# routes (see import_game_bundle above for the same pattern: this function
+# checks the caller may use the game's own course_id itself, so neither
+# router needs its own copy of that check).
+# ---------------------------------------------------------------------------
+
+
+async def _get_game_or_404_for_course_use(
+    db: AsyncSession, user: User, game_id: int
+) -> Game:
+    game = await db.get(Game, game_id)
+    if not game:
+        raise NotFoundError(f"Game {game_id} not found")
+    await assert_host_can_use_course(db, user, game.course_id)
+    return game
+
+
+async def list_questions(db: AsyncSession, user: User, game_id: int) -> list[Question]:
+    await _get_game_or_404_for_course_use(db, user, game_id)
+    result = await db.execute(
+        select(Question).where(Question.game_id == game_id).order_by(Question.order_index)
+    )
+    return list(result.scalars().all())
+
+
+async def create_question(
+    db: AsyncSession, user: User, game_id: int, body: QuestionCreate
+) -> Question:
+    await _get_game_or_404_for_course_use(db, user, game_id)
+
+    clean_prompt = bleach.clean(body.prompt, tags=_PROMPT_TAGS, attributes={}, strip=True)
+
+    if body.order_index is None:
+        result = await db.execute(
+            select(Question.order_index)
+            .where(Question.game_id == game_id)
+            .order_by(Question.order_index.desc())
+            .limit(1)
+        )
+        max_idx = result.scalar_one_or_none()
+        order_index = (max_idx + 1) if max_idx is not None else 0
+    else:
+        order_index = body.order_index
+
+    question = Question(
+        game_id=game_id,
+        type=body.type,
+        grading_type=body.grading_type,
+        prompt=clean_prompt,
+        prompt_image=body.prompt_image,
+        config=body.config,
+        answer_data=body.answer_data,
+        time_limit_seconds=body.time_limit_seconds,
+        points_value=body.points_value,
+        order_index=order_index,
+    )
+    db.add(question)
+    await db.flush()
+    await db.refresh(question)
+    await db.commit()
+    return question
+
+
+async def update_question(
+    db: AsyncSession, user: User, game_id: int, question_id: int, body: QuestionUpdate
+) -> Question:
+    await _get_game_or_404_for_course_use(db, user, game_id)
+
+    result = await db.execute(
+        select(Question).where(Question.id == question_id, Question.game_id == game_id)
+    )
+    question = result.scalar_one_or_none()
+    if not question:
+        raise NotFoundError(f"Question {question_id} not found in game {game_id}")
+
+    # prompt_image is nullable and has a real "clear it" affordance in the Admin/Host editor
+    # (unlike config/answer_data, which are never sent as explicit null) — `body.prompt_image
+    # is not None` can't tell "omitted" from "explicitly set to null", so a PUT clearing an
+    # image would silently no-op instead of clearing it. model_fields_set distinguishes the two.
+    prompt_image_provided = "prompt_image" in body.model_fields_set
+
+    # PUT/POST validation symmetry: re-run the same structural check create() runs whenever a
+    # field that check depends on is being changed. grading_type must trigger this too, not just
+    # type/config/answer_data — flipping grading_type alone can leave a stale answer_data from
+    # the question's previous grading mode. prompt_image must trigger it too: a PUT that sets
+    # only prompt_image touches none of the other fields, so without this it would skip
+    # validation (and bogus image data) entirely.
+    if (
+        body.type is not None
+        or body.grading_type is not None
+        or body.config is not None
+        or body.answer_data is not None
+        or prompt_image_provided
+    ):
+        merged = {
+            "type": body.type if body.type is not None else question.type,
+            "grading_type": (
+                body.grading_type
+                if body.grading_type is not None
+                else question.grading_type
+            ),
+            "prompt": body.prompt if body.prompt is not None else question.prompt,
+            "prompt_image": (
+                body.prompt_image if prompt_image_provided else question.prompt_image
+            ),
+            "config": body.config if body.config is not None else question.config,
+            "answer_data": (
+                body.answer_data
+                if body.answer_data is not None
+                else question.answer_data
+            ),
+            "time_limit_seconds": (
+                body.time_limit_seconds
+                if body.time_limit_seconds is not None
+                else question.time_limit_seconds
+            ),
+            "points_value": (
+                body.points_value
+                if body.points_value is not None
+                else question.points_value
+            ),
+        }
+        try:
+            QuestionCreate(**merged)
+        except ValidationError as exc:
+            raise ValueError(f"Invalid question structure: {exc}") from exc
+
+    if body.type is not None:
+        question.type = body.type
+    if body.grading_type is not None:
+        question.grading_type = body.grading_type
+    if body.prompt is not None:
+        question.prompt = bleach.clean(
+            body.prompt, tags=_PROMPT_TAGS, attributes={}, strip=True
+        )
+    if prompt_image_provided:
+        question.prompt_image = body.prompt_image
+    if body.config is not None:
+        question.config = body.config
+    if body.answer_data is not None:
+        question.answer_data = body.answer_data
+    if body.time_limit_seconds is not None:
+        question.time_limit_seconds = body.time_limit_seconds
+    if body.points_value is not None:
+        question.points_value = body.points_value
+    if body.order_index is not None:
+        question.order_index = body.order_index
+    return question
+
+
+async def delete_question(
+    db: AsyncSession, user: User, game_id: int, question_id: int
+) -> None:
+    await _get_game_or_404_for_course_use(db, user, game_id)
+
+    result = await db.execute(
+        select(Question).where(Question.id == question_id, Question.game_id == game_id)
+    )
+    question = result.scalar_one_or_none()
+    if not question:
+        raise NotFoundError(f"Question {question_id} not found in game {game_id}")
+    await db.delete(question)
+
+
+async def reorder_questions(
+    db: AsyncSession, user: User, game_id: int, order: list[int]
+) -> None:
+    await _get_game_or_404_for_course_use(db, user, game_id)
+
+    result = await db.execute(select(Question).where(Question.game_id == game_id))
+    questions = {q.id: q for q in result.scalars().all()}
+
+    if set(order) != set(questions.keys()):
+        raise ConflictError(
+            "order list must contain exactly the IDs of all questions in this game"
+        )
+
+    for idx, qid in enumerate(order):
+        questions[qid].order_index = idx
+
+
+async def export_game_bundle(
+    db: AsyncSession, user: User, game_id: int
+) -> tuple[str, bytes]:
+    game = await _get_game_or_404_for_course_use(db, user, game_id)
+
+    result = await db.execute(
+        select(Question).where(Question.game_id == game_id).order_by(Question.order_index)
+    )
+    questions = result.scalars().all()
+
+    bundle = {
+        "format": "buzzer/game",
+        "version": _SUPPORTED_IMPORT_VERSION,
+        "game": {
+            "title": game.title,
+            "description": game.description,
+            "max_players": game.max_players,
+        },
+        "questions": [
+            {
+                "type": q.type,
+                "grading_type": q.grading_type,
+                "prompt": q.prompt,
+                "prompt_image": q.prompt_image,
+                "config": q.config,
+                "answer_data": q.answer_data,
+                "time_limit_seconds": q.time_limit_seconds,
+                "points_value": q.points_value,
+            }
+            for q in questions
+        ],
+    }
+    safe_title = "".join(c if c.isalnum() or c in " _-" else "_" for c in game.title)
+    filename = f"{safe_title}.json"
+    content = json.dumps(bundle, indent=2, ensure_ascii=False).encode()
+    return filename, content
 
 
 # ---------------------------------------------------------------------------
