@@ -50,7 +50,14 @@ QUESTIONS = [
         "type": "multiple_choice",
         "grading_type": "ACCURACY",
         "prompt": "Which planet in our solar system has the most moons?",
-        "config": {"options": ["Mars", "Jupiter", "Saturn", "Neptune"]},
+        "config": {
+            "options": [
+                {"type": "text", "value": "Mars"},
+                {"type": "text", "value": "Jupiter"},
+                {"type": "text", "value": "Saturn"},
+                {"type": "text", "value": "Neptune"},
+            ]
+        },
         # Saturn (index 2) is correct — it holds the record at 146 moons.
         "answer_data": {"answer_points": [0, 0, 1, 0]},
         "points_value": 1,
@@ -72,7 +79,14 @@ QUESTIONS = [
         "type": "multiple_choice",
         "grading_type": "COMPLETENESS",
         "prompt": "What is your go-to comfort food? (Any answer earns a point!)",
-        "config": {"options": ["Pizza", "Ice cream", "Tacos", "Mac and cheese"]},
+        "config": {
+            "options": [
+                {"type": "text", "value": "Pizza"},
+                {"type": "text", "value": "Ice cream"},
+                {"type": "text", "value": "Tacos"},
+                {"type": "text", "value": "Mac and cheese"},
+            ]
+        },
         # All choices earn full points — this is a participation question.
         "answer_data": {},
         "points_value": 1,
@@ -85,10 +99,10 @@ QUESTIONS = [
         "prompt": "What is the largest land animal on Earth?",
         "config": {
             "options": [
-                "Hippopotamus",
-                "African Elephant",
-                "White Rhinoceros",
-                "Giraffe",
+                {"type": "text", "value": "Hippopotamus"},
+                {"type": "text", "value": "African Elephant"},
+                {"type": "text", "value": "White Rhinoceros"},
+                {"type": "text", "value": "Giraffe"},
             ]
         },
         # African Elephant (index 1) is correct.

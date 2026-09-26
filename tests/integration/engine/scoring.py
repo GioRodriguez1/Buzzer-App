@@ -5,6 +5,7 @@ Kept intentionally independent of the backend source — if the two ever diverge
 the test will catch the discrepancy.  Update this file when a new question type
 or grading method is added to the backend.
 """
+
 from __future__ import annotations
 
 import math
@@ -15,15 +16,17 @@ from dataclasses import dataclass, field
 # Data model
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class QuestionSpec:
     """Declarative description of one question — mirrors the DB Question model."""
-    type: str           # 'multiple_choice' | 'true_false' | 'fill_in_the_blank' |
-                         # 'multi_select' | 'click_region' | 'numeric_estimate'
-    grading_type: str   # 'ACCURACY' | 'COMPLETENESS'
+
+    type: str  # 'multiple_choice' | 'true_false' | 'fill_in_the_blank' |
+    # 'multi_select' | 'click_region' | 'numeric_estimate'
+    grading_type: str  # 'ACCURACY' | 'COMPLETENESS'
     prompt: str
-    config: dict        # e.g. {"options": ["A", "B", "C"]}
-    answer_data: dict   # e.g. {"answer_points": [0, 1000, 0]}
+    config: dict  # e.g. {"options": [{"type": "text", "value": "A"}, ...]}
+    answer_data: dict  # e.g. {"answer_points": [0, 1000, 0]}
     points_value: int = 1000
     time_limit_seconds: int = 30
 
@@ -36,12 +39,14 @@ class PlayerScript:
       None  →  player does not answer (late join, skip)
       dict  →  answer_data payload submitted via submit_answer
     """
+
     responses: list[dict | None]
 
 
 @dataclass
 class GameScenario:
     """Complete, self-describing game that can be executed and verified."""
+
     name: str
     questions: list[QuestionSpec]
     player_scripts: list[PlayerScript]
@@ -68,6 +73,7 @@ class GameScenario:
 # FITB helpers — mirror backend normalization and Levenshtein logic exactly
 # ---------------------------------------------------------------------------
 
+
 def _normalize_fitb(text: str) -> str:
     """Mirrors backend: lowercase + collapse all whitespace."""
     return " ".join(text.lower().split())
@@ -92,8 +98,13 @@ def _levenshtein(a: str, b: str) -> int:
 # Tiered-distance scoring — mirrors backend game_service.score_by_distance()
 # ---------------------------------------------------------------------------
 
+
 def _score_by_distance(
-    distance: float, full_band: float, partial_band: float, ratio: float, max_points: float
+    distance: float,
+    full_band: float,
+    partial_band: float,
+    ratio: float,
+    max_points: float,
 ) -> float:
     if distance <= full_band:
         return max_points
@@ -105,6 +116,7 @@ def _score_by_distance(
 # ---------------------------------------------------------------------------
 # Scoring functions — must stay in sync with backend calculate_score()
 # ---------------------------------------------------------------------------
+
 
 def compute_question_score(q: QuestionSpec, response: dict | None) -> int:
     """
@@ -139,7 +151,9 @@ def compute_question_score(q: QuestionSpec, response: dict | None) -> int:
         text = _normalize_fitb(response.get("text") or "")
         if not text:
             return 0
-        accepted = [_normalize_fitb(a) for a in q.answer_data.get("acceptedAnswers", [])]
+        accepted = [
+            _normalize_fitb(a) for a in q.answer_data.get("acceptedAnswers", [])
+        ]
         max_dist = int(q.answer_data.get("editDistance", 0))
         if any(_levenshtein(text, a) <= max_dist for a in accepted):
             return q.points_value
@@ -151,7 +165,9 @@ def compute_question_score(q: QuestionSpec, response: dict | None) -> int:
             return 0
         pts_list: list[int] = q.answer_data.get("answer_points", [])
         raw = sum(
-            pts_list[i] for i in selected if isinstance(i, int) and 0 <= i < len(pts_list)
+            pts_list[i]
+            for i in selected
+            if isinstance(i, int) and 0 <= i < len(pts_list)
         )
         return max(0.0, raw)
 
@@ -220,7 +236,9 @@ def compute_is_correct(q: QuestionSpec, response: dict | None) -> bool:
         text = _normalize_fitb(response.get("text") or "")
         if not text:
             return False
-        accepted = [_normalize_fitb(a) for a in q.answer_data.get("acceptedAnswers", [])]
+        accepted = [
+            _normalize_fitb(a) for a in q.answer_data.get("acceptedAnswers", [])
+        ]
         max_dist = int(q.answer_data.get("editDistance", 0))
         return any(_levenshtein(text, a) <= max_dist for a in accepted)
 
@@ -230,7 +248,9 @@ def compute_is_correct(q: QuestionSpec, response: dict | None) -> bool:
             return False
         pts_list = q.answer_data.get("answer_points", [])
         raw = sum(
-            pts_list[i] for i in selected if isinstance(i, int) and 0 <= i < len(pts_list)
+            pts_list[i]
+            for i in selected
+            if isinstance(i, int) and 0 <= i < len(pts_list)
         )
         score = max(0.0, raw)
         return score >= q.points_value and q.points_value > 0
@@ -272,13 +292,15 @@ def compute_expected_summary(scenario: GameScenario, player_idx: int) -> list[di
     for q, response in zip(scenario.questions, script.responses):
         points = compute_question_score(q, response)
         reveal = _build_reveal(q)
-        summary.append({
-            "pointsAwarded": points,
-            "playerAnswer": response,
-            "answerReveal": reveal,
-            "gradingType": q.grading_type,
-            "type": q.type,
-        })
+        summary.append(
+            {
+                "pointsAwarded": points,
+                "playerAnswer": response,
+                "answerReveal": reveal,
+                "gradingType": q.grading_type,
+                "type": q.type,
+            }
+        )
     return summary
 
 
