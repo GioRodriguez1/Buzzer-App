@@ -15,15 +15,15 @@
         "options": [
           {
             "type": "text",
-            "value": "CPU"
-          },
-          {
-            "type": "text",
             "value": "RAM"
           },
           {
             "type": "text",
             "value": "Power supply (PSU)"
+          },
+          {
+            "type": "text",
+            "value": "CPU"
           },
           {
             "type": "text",
@@ -33,9 +33,9 @@
       },
       "answer_data": {
         "answer_points": [
+          0,
+          0,
           1,
-          0,
-          0,
           0
         ]
       },
@@ -83,26 +83,26 @@
         "options": [
           {
             "type": "text",
-            "value": "CPU registers"
-          },
-          {
-            "type": "text",
             "value": "L2 cache"
           },
           {
             "type": "text",
-            "value": "Main memory (DRAM)"
+            "value": "CPU registers"
           },
           {
             "type": "text",
             "value": "NVMe SSD"
+          },
+          {
+            "type": "text",
+            "value": "Main memory (DRAM)"
           }
         ]
       },
       "answer_data": {
         "answer_points": [
-          1,
           0,
+          1,
           0,
           0
         ]
@@ -118,11 +118,11 @@
         "options": [
           {
             "type": "text",
-            "value": "Solid-state drive (SSD)"
+            "value": "DRAM main memory"
           },
           {
             "type": "text",
-            "value": "Hard disk drive (HDD)"
+            "value": "Solid-state drive (SSD)"
           },
           {
             "type": "text",
@@ -130,21 +130,21 @@
           },
           {
             "type": "text",
-            "value": "DRAM main memory"
+            "value": "CPU L1 cache"
           },
           {
             "type": "text",
-            "value": "CPU L1 cache"
+            "value": "Hard disk drive (HDD)"
           }
         ]
       },
       "answer_data": {
         "answer_points": [
-          1,
+          -1,
           1,
           1,
           -1,
-          -1
+          1
         ]
       },
       "time_limit_seconds": 25,
@@ -213,10 +213,18 @@
         "acceptedAnswers": [
           "hertz",
           "Hz",
+          "herz",
+          "kilohertz",
+          "kHz",
+          "megahertz",
+          "MHz",
+          "megaherz",
+          "mega hertz",
           "gigahertz",
           "GHz",
-          "megahertz",
-          "MHz"
+          "gigaherz",
+          "giga hertz",
+          "cycles per second"
         ],
         "answerPoints": [
           1,
@@ -224,9 +232,17 @@
           1,
           1,
           1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
           1
         ],
-        "editDistance": 1
+        "editDistance": 0
       },
       "time_limit_seconds": 20,
       "points_value": 1.0
@@ -239,11 +255,11 @@
         "options": [
           {
             "type": "text",
-            "value": "M.2"
+            "value": "VGA"
           },
           {
             "type": "text",
-            "value": "VGA"
+            "value": "IDE"
           },
           {
             "type": "text",
@@ -251,16 +267,16 @@
           },
           {
             "type": "text",
-            "value": "IDE"
+            "value": "M.2"
           }
         ]
       },
       "answer_data": {
         "answer_points": [
-          1,
           0,
           0,
-          0
+          0,
+          1
         ]
       },
       "time_limit_seconds": 20,
