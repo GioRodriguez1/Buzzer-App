@@ -43,6 +43,23 @@ Format rules:
 - `click_region` images are embedded as `config.image = {"data": <raw base64>, "contentType":
   "image/png"}`. No legacy shapes anywhere, so nothing relies on the import-only legacy paths.
 
+Content rules (added after mean-review, which found that 5 of the 6 `ACCURACY` option questions put
+the answer in a guessable position):
+- **Answer positions vary.** Correct `ACCURACY` multiple-choice answers:
+  - Hardware Q1/Q4/Q10: C / B / D.
+  - Sports Q1/Q4/Q10: C / A / B.
+- **Multi-select correct options are interleaved,** never a block at the top or bottom:
+  - Hardware Q5: `[-1, 1, 1, -1, 1]`.
+  - Sports Q5: `[1, -1, 1, 1, -1]`.
+
+  The two keys differ, so the pattern doesn't carry over between games.
+- **True/false is balanced per game.** Each game has one true and one false `ACCURACY` statement.
+  - Hardware: Q2 true, Q7 false.
+  - Sports: Q2 true, Q8 false. Sports Q8 is now "In the NBA, the basketball rim is 12 feet above
+    the floor." It is false (10 ft) and replaces the earlier true golf-on-the-Moon statement.
+
+Validation step 1 enforces these rules.
+
 Each `click_region` image is a 600×600 PNG drawn by a throwaway Pillow script from named
 constants. The script derives `answer_data.target` from the same constants it draws with,
 asserts it matches this spec, and fills the image data into the JSON. The images are unlabeled,
@@ -223,12 +240,12 @@ else is final content.
       "grading_type": "ACCURACY",
       "prompt": "Which component fetches, decodes, and executes program instructions?",
       "config": { "options": [
-        { "type": "text", "value": "CPU" },
         { "type": "text", "value": "RAM" },
         { "type": "text", "value": "Power supply (PSU)" },
+        { "type": "text", "value": "CPU" },
         { "type": "text", "value": "Hard disk drive" }
       ] },
-      "answer_data": { "answer_points": [1, 0, 0, 0] },
+      "answer_data": { "answer_points": [0, 0, 1, 0] },
       "time_limit_seconds": 20,
       "points_value": 1.0
     },
@@ -255,12 +272,12 @@ else is final content.
       "grading_type": "ACCURACY",
       "prompt": "Which of these has the lowest access latency?",
       "config": { "options": [
-        { "type": "text", "value": "CPU registers" },
         { "type": "text", "value": "L2 cache" },
-        { "type": "text", "value": "Main memory (DRAM)" },
-        { "type": "text", "value": "NVMe SSD" }
+        { "type": "text", "value": "CPU registers" },
+        { "type": "text", "value": "NVMe SSD" },
+        { "type": "text", "value": "Main memory (DRAM)" }
       ] },
-      "answer_data": { "answer_points": [1, 0, 0, 0] },
+      "answer_data": { "answer_points": [0, 1, 0, 0] },
       "time_limit_seconds": 20,
       "points_value": 1.0
     },
@@ -269,13 +286,13 @@ else is final content.
       "grading_type": "ACCURACY",
       "prompt": "Which of these are non-volatile storage (they keep their data without power)? Select all that apply.",
       "config": { "options": [
-        { "type": "text", "value": "Solid-state drive (SSD)" },
-        { "type": "text", "value": "Hard disk drive (HDD)" },
-        { "type": "text", "value": "USB flash drive" },
         { "type": "text", "value": "DRAM main memory" },
-        { "type": "text", "value": "CPU L1 cache" }
+        { "type": "text", "value": "Solid-state drive (SSD)" },
+        { "type": "text", "value": "USB flash drive" },
+        { "type": "text", "value": "CPU L1 cache" },
+        { "type": "text", "value": "Hard disk drive (HDD)" }
       ] },
-      "answer_data": { "answer_points": [1, 1, 1, -1, -1] },
+      "answer_data": { "answer_points": [-1, 1, 1, -1, 1] },
       "time_limit_seconds": 25,
       "points_value": 3.0
     },
@@ -316,7 +333,7 @@ else is final content.
       "grading_type": "ACCURACY",
       "prompt": "CPU clock speed is measured in which unit?",
       "config": { "maxLength": 20 },
-      "answer_data": { "acceptedAnswers": ["hertz", "Hz", "gigahertz", "GHz", "megahertz", "MHz"], "answerPoints": [1, 1, 1, 1, 1, 1], "editDistance": 1 },
+      "answer_data": { "acceptedAnswers": ["hertz", "Hz", "herz", "kilohertz", "kHz", "megahertz", "MHz", "megaherz", "mega hertz", "gigahertz", "GHz", "gigaherz", "giga hertz", "cycles per second"], "answerPoints": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], "editDistance": 0 },
       "time_limit_seconds": 20,
       "points_value": 1.0
     },
@@ -325,12 +342,12 @@ else is final content.
       "grading_type": "ACCURACY",
       "prompt": "Most modern NVMe SSDs plug into which motherboard slot?",
       "config": { "options": [
-        { "type": "text", "value": "M.2" },
         { "type": "text", "value": "VGA" },
+        { "type": "text", "value": "IDE" },
         { "type": "text", "value": "PS/2" },
-        { "type": "text", "value": "IDE" }
+        { "type": "text", "value": "M.2" }
       ] },
-      "answer_data": { "answer_points": [1, 0, 0, 0] },
+      "answer_data": { "answer_points": [0, 0, 0, 1] },
       "time_limit_seconds": 20,
       "points_value": 1.0
     },
@@ -428,13 +445,13 @@ else is final content.
       "grading_type": "ACCURACY",
       "prompt": "Which of these sports are played with a net dividing the two sides? Select all that apply.",
       "config": { "options": [
-        { "type": "text", "value": "Volleyball" },
         { "type": "text", "value": "Tennis" },
+        { "type": "text", "value": "Soccer" },
+        { "type": "text", "value": "Volleyball" },
         { "type": "text", "value": "Badminton" },
-        { "type": "text", "value": "Basketball" },
-        { "type": "text", "value": "Soccer" }
+        { "type": "text", "value": "Basketball" }
       ] },
-      "answer_data": { "answer_points": [1, 1, 1, -1, -1] },
+      "answer_data": { "answer_points": [1, -1, 1, 1, -1] },
       "time_limit_seconds": 25,
       "points_value": 3.0
     },
@@ -464,9 +481,9 @@ else is final content.
     {
       "type": "true_false",
       "grading_type": "ACCURACY",
-      "prompt": "Golf has been played on the Moon.",
+      "prompt": "In the NBA, the basketball rim is 12 feet above the floor.",
       "config": {},
-      "answer_data": { "answer_points": { "true": 1, "false": 0 } },
+      "answer_data": { "answer_points": { "true": 0, "false": 1 } },
       "time_limit_seconds": 15,
       "points_value": 1.0
     },
@@ -537,7 +554,7 @@ it.
 | First World Cup host | Uruguay, 1930 | FIFA, "1930 FIFA World Cup Uruguay" |
 | Shuttlecock sport | Badminton | BWF Laws of Badminton |
 | Marathon distance | 26.2 mi (42.195 km) | World Athletics competition rules |
-| Golf on the Moon | Alan Shepard, Apollo 14, Feb 1971 | NASA, Apollo 14 mission page |
+| NBA rim height (statement is **false**) | 10 ft (3.05 m), not 12 ft | NBA Official Rules, Rule 1 (Court Dimensions — Equipment); FIBA Official Basketball Rules agree (3.05 m) |
 | Stanley Cup | ice hockey (NHL) | NHL |
 | Touchdown value | 6 points | NFL Rulebook, Rule 11 |
 
@@ -707,7 +724,13 @@ Both scripts must exit 0. For each of the two files, the checks are:
 3. Coverage: exactly 12 questions; the `type` set equals all six types; 10 `ACCURACY` and 2
    `COMPLETENESS`.
 4. `points_value` follows the table in "`points_value` rule". Every `COMPLETENESS` question has
-   `answer_data == {}`.
+   `answer_data == {}`. Answer-position checks, from "Content rules", all on `ACCURACY` questions:
+   - the multiple-choice correct indices within a file are not all equal;
+   - no multi-select's positive `answer_points` form a contiguous block at the start or end of the
+     list;
+   - the two files' multi-select `answer_points` lists differ;
+   - each file's true/false questions include one keyed `true` and one keyed `false`;
+   - the clock-speed fill-in-the-blank (hardware Q9) has `editDistance == 0`.
 5. *(Step 1b.)* Each `click_region` image:
    - base64-decodes with `validate=True`;
    - starts with `b"\x89PNG\r\n\x1a\n"`;
@@ -900,14 +923,33 @@ records the problem.
 - **Pixel assertions depend on draw order.** The half-court table is in draw order, with the
   free-throw line last. Reordering it can leave the target pixel non-white, and step 1b would
   then fail.
-- **Loose unit matching.** Accepted answers are hertz, gigahertz and megahertz, each spelled out
-  and abbreviated. `megahertz`/`MHz` are listed explicitly rather than relying on edit distance:
-  `"megahertz"` is 2 edits from `"gigahertz"`, so without its own entry it would be rejected
-  while `"MHz"` got in by accident. With `editDistance: 1` and case-insensitive matching (checked
-  with the scorer's own `rapidfuzz` Levenshtein):
-  - `"kHz"` (1 from `hz`) is also accepted, which is fine because it's still a unit of frequency;
-  - `"herz"` and `"gigaherz"` (1 each) are accepted as typos;
-  - the nonsense `"Hx"` (1 from `hz`) is also accepted, an accepted looseness at this length.
+- **Clock-speed unit: exact list, no edit distance (revised after mean-review).** The first version
+  used `editDistance: 1`. Because edit distance applies to every accepted answer, the two-letter
+  `"hz"` also admitted any one-letter answer: `"h"` and `"z"` both scored "Correct!", along with
+  nonsense such as `"Hx"`. The question now uses **`editDistance: 0`**, and every answer we want is
+  listed. The scorer lowercases, trims, and collapses inner whitespace runs to one space
+  (`calculate_score`, `backend/app/services/game_service.py`), so case and extra spaces never
+  matter, but anything else must be an exact entry:
+  - **SI unit and its common prefixes:**
+    - spelled out: `hertz`, `kilohertz`, `megahertz`, `gigahertz`;
+    - abbreviated: `Hz`, `kHz`, `MHz`, `GHz`.
+
+    `kHz` is kept on purpose: the 4004 in Q8 ran at 740 kHz, so it is a real CPU clock unit.
+  - **The one typo that is still clearly the right word:** the dropped "t", `herz`, `megaherz`,
+    `gigaherz`.
+  - **A phone keyboard splitting the prefix:** `mega hertz`, `giga hertz`. These two are the
+    prefixes CPU speeds are actually quoted in.
+  - **The definition:** `cycles per second`.
+
+  Rejected on purpose:
+  - single letters and other 1-edit noise (`h`, `z`, `Hx`);
+  - other typos (`hurtz`, `hertzs`);
+  - punctuation (`GHz.`);
+  - `kilo hertz` with a space.
+
+  A near-miss scores 0 ("Incorrect"). That's acceptable for a 1-point classroom question, and the
+  reveal shows the accepted list. The list is 14 entries long, so it takes a few lines on the
+  results screen.
 - **Strict GPU expansion (deliberate).** `"Graphics Processor Unit"` is 3 edits from
   `"Graphics Processing Unit"`, past `editDistance: 2`, so it is **rejected on purpose**. The
   question asks what the acronym stands for, and "Processing" is the answer being taught. Near
