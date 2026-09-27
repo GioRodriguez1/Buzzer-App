@@ -144,6 +144,38 @@ scratchpad.
   So a partial-band tap or guess shows "Close!". This was confirmed in source, because
   `frontend/player/src/pages/CLAUDE.md` described the pre-T7 behavior ("Correct!" whenever
   `yourPoints > 0`) until it was corrected alongside this spec revision.
+- **`COMPLETENESS` questions with `answer_data: {}` are safe on every reveal, results and
+  game-over path** (verified in source after the Goldfish test). The four `COMPLETENESS` questions
+  here (a `multi_select` and a `numeric_estimate` in File 1; a `multiple_choice` and a
+  `numeric_estimate` in File 2) never cause a read of `correctValue`, `answer_points` or any other
+  `answer_data` key:
+  - **Answer reveal.** All three copies return `{"type": "completeness"}` *before* any per-type
+    branch: `_answer_reveal` in `backend/app/websocket/gateway.py` (sent in `question_results`),
+    and the inline reveals in `get_player_question_summary` and `get_host_question_summary`
+    (`backend/app/services/game_service.py`, sent in `game_over`). The `numeric_estimate` branches
+    that read `correctValue` are never reached, and they use `.get()` anyway.
+  - **Scoring and distribution.** `calculate_score` returns full `points_value` with
+    `is_correct=True` for `COMPLETENESS` before any type-specific code. The distribution builders
+    in `record_answer` (live, in Redis) and `get_host_question_summary` (game over, from MySQL) key a
+    `numeric_estimate` answer by `str(value)` and an MC/MS answer by option index. Neither reads
+    `answer_data` for those types. Only `click_region` reads it, and for `COMPLETENESS` that path
+    uses tier `"any"` instead of computing one.
+  - **Host results screen** (`frontend/host/src/pages/game/ResultsPage.tsx`):
+    - `numeric_estimate` renders `NumericHistogram` with `correctValue = null` when the reveal type
+      isn't `numeric_estimate`. The histogram then has no green "correct" bucket and no
+      "Correct value" line.
+    - `COMPLETENESS` MC/MS fall through `buildBars` to its "completeness (non-FITB)" branch: one
+      bar per option, `correct: null`.
+  - **Host game-over** (`frontend/host/src/pages/game/GameOverPage.tsx`):
+    - `numeric_estimate` shows only "average guess" when the reveal isn't `numeric_estimate`.
+    - MC/MS option bars all render as not-correct (`isCorrectIndex` returns false for a
+      `completeness` reveal).
+  - **Player game-over** (`frontend/player/src/pages/game/GameOverPage.tsx`): `QuestionRow` sets
+    `isCompleteness` from the reveal type. It shows a neutral "●" and skips
+    `describeCorrectAnswer` entirely.
+
+  Step 3 still checks each of these screens on a real device, because the source reading covers
+  logic, not rendering.
 - **Prompt sanitizing on import** (`import_game`): each `prompt` goes through
   `bleach.clean(prompt, tags=["b","i","br","u"], attributes={}, strip=True)` before storage.
   Checked against the `.venv` bleach: apostrophes, double quotes, parentheses and em dashes pass
@@ -156,6 +188,11 @@ scratchpad.
   - `numeric_estimate` uses `<input type="number">` with no `step` attribute, submitted via
     `Number(inputValue)`, so decimals like `26.2` work.
   - `config.unit` is shown next to the input.
+  - MC option buttons are colored from `OPTION_COLORS` in
+    `frontend/player/src/pages/game/QuestionPage.tsx`, which has **8** entries and is indexed
+    `i % OPTION_COLORS.length`. The 6-option sports `COMPLETENESS` MC question and the 5-option MS
+    questions therefore render without unstyled buttons. MS uses its own toggle styling, not this
+    palette.
 
 ### `points_value` rule (enforced by validation step 1)
 
@@ -249,7 +286,7 @@ else is final content.
       "config": { "image": { "data": "<BASE64:motherboard>", "contentType": "image/png" } },
       "answer_data": {
         "target": { "x": 0.5, "y": 0.3167 },
-        "fullCreditRadius": 0.08,
+        "fullCreditRadius": 0.1,
         "partialCreditRadius": 0.15,
         "partialCreditRatio": 0.5
       },
@@ -417,7 +454,7 @@ else is final content.
       "config": { "image": { "data": "<BASE64:halfcourt>", "contentType": "image/png" } },
       "answer_data": {
         "target": { "x": 0.5, "y": 0.415 },
-        "fullCreditRadius": 0.05,
+        "fullCreditRadius": 0.08,
         "partialCreditRadius": 0.15,
         "partialCreditRatio": 0.5
       },
@@ -507,11 +544,16 @@ it.
 ### Images
 
 The generator is a Python script in the session scratchpad, not committed. It runs with the
-**local** Python, which has Pillow 12.3.0; Pillow is not in `backend/requirements.txt`. It:
+**local** Python (`python3`), which has Pillow 12.3.0; Pillow is not in `backend/requirements.txt`
+or `.venv`. Run it from the **repository root** (`python3 <scratchpad>/generate.py`); its paths
+(the spec and `sample_games/`) are relative to the root. It:
 1. draws each image with `PIL.ImageDraw` on `Image.new("RGB", (600, 600), BG)`;
 2. saves it as PNG with `optimize=True`, **RGB mode, not palette mode**;
 3. computes `target = {"x": round(TX / 600, 4), "y": round(TY / 600, 4)}` from the same `TX, TY`
-   constants used to draw the target feature, and asserts it equals the value in this spec;
+   constants used to draw the target feature. It asserts that this equals the parsed
+   `click_region` question's `answer_data["target"]` from step 5 below. The script has **no**
+   hard-coded copy of the target; the spec's JSON block is the only place the target is written.
+   So the image is drawn before the JSON is parsed, but this assertion runs after;
 4. base64-encodes the PNG bytes (`base64.b64encode(...).decode("ascii")`, no `data:` prefix);
 5. reads the file content **by parsing this spec file**, not from a copy pasted into the script.
    This keeps the spec the single source of truth, so a later content fix here can't drift from
@@ -523,8 +565,13 @@ The generator is a Python script in the session scratchpad, not committed. It ru
    - `json.loads` each block;
    - asserts the first block's `game.title == "Computer Hardware Fundamentals"` and the second's
      `== "Sports Challenge"`;
-   - replaces the one `"<BASE64:motherboard>"` / `"<BASE64:halfcourt>"` string in each (asserting
-     it occurs exactly once);
+   - replaces the placeholder **in the parsed structure, not the text**. In each bundle it
+     collects the questions with `type == "click_region"` and asserts there is exactly one. It
+     asserts that question's `answer_data["target"] == target`, the step 3 value computed from
+     `TX, TY` (compared as a dict: `{"x": ..., "y": ...}`, both floats). It
+     asserts that question's `config["image"]["data"]` equals the expected placeholder
+     (`"<BASE64:motherboard>"` for File 1, `"<BASE64:halfcourt>"` for File 2), then assigns the
+     base64 string there. It then asserts `json.dumps(bundle)` no longer contains `"<BASE64:"`;
    - writes each file with `json.dumps(bundle, indent=2, ensure_ascii=False)` plus a trailing
      newline.
 
@@ -538,58 +585,116 @@ Shared colors:
 | `LINE_WHITE` | (255, 255, 255) |
 
 **motherboard.png.** No text anywhere. Target feature: the CPU socket, center `TX, TY = 300, 190`,
-giving target (0.5, 0.3167).
+giving target (0.5, 0.3167). All shapes are filled (`draw.rectangle(..., fill=...)`, no outline)
+unless noted.
 
-| Element | Geometry | Color |
-|---|---|---|
-| PCB | rect (20, 20, 580, 580) | `PCB` (31, 111, 63) |
-| I/O block | rect (40, 40, 150, 260); 4 port cutouts (55, 55+50k, 135, 85+50k), k=0..3 | (70, 70, 78); cutouts (30, 30, 35) |
-| CPU socket frame | rect (240, 130, 360, 250), a 120 px square centered on (300, 190) | `SOCKET_FRAME` (200, 200, 205) |
-| CPU socket pin field | rect (252, 142, 348, 238) | `SOCKET_FIELD` (225, 225, 230) |
-| CPU socket pins | 1×1 px dots at (256+8i, 146+8j) for **i, j ∈ 0..11 inclusive**: a 12×12 grid of 144 dots from (256, 146) to (344, 234) | `SOCKET_PIN` (150, 150, 155) |
-| Retention lever | line (368, 140)→(368, 250), width 4, plus line (352, 250)→(368, 250), width 4 | `SOCKET_FRAME` |
-| RAM slots ×4 | rects (x, 90, x+14, 330) for x ∈ {420, 445, 470, 495}; notch rect (x, 200, x+14, 206) in `PCB`; end clips (x, 90, x+14, 98) and (x, 322, x+14, 330) | slot (20, 20, 20); clips (240, 240, 240) |
-| 24-pin power header | rect (545, 110, 570, 300); holes 4×4 px at (549+10i, 114+10j), i∈{0,1}, j∈0..18 | (230, 230, 230); holes (40, 40, 40) |
-| PCIe slots | rects (60, 400, 420, 414), (60, 450, 300, 464), (60, 500, 300, 514) | (20, 20, 20) |
-| Chipset heatsink | rect (470, 440, 530, 500), a 60 px square; fins = horizontal lines every 8 px from y=446 to 494, width 2 | (120, 120, 128); fins (90, 90, 98) |
-| SATA ports ×4 | rects (x, 530, x+18, 560) for x ∈ {440, 468, 496, 524} | (40, 70, 170) |
+**Draw the rows in table order, top to bottom.** Inside a row, draw the base shape first and then
+its details, in the order the Geometry column lists them. Each row draws only on top of earlier
+rows, so every detail stays visible. In particular:
+- row 4 (pin field) goes on top of row 3 (socket frame), leaving a 12 px frame border;
+- row 5 (pins) goes on top of row 4, not underneath it;
+- the RAM notches and clips go on top of their slots;
+- the power-header holes go on top of the header;
+- the chipset fins go on top of the heatsink.
+
+No two rows overlap except these deliberate stackings (3→4→5, and each row's own details).
+
+| # | Element | Geometry | Color |
+|---|---|---|---|
+| 1 | PCB | rect (20, 20, 580, 580) | `PCB` (31, 111, 63) |
+| 2 | I/O block | rect (40, 40, 150, 260); then 4 port cutouts (55, 55+50k, 135, 85+50k), k=0..3 | (70, 70, 78); cutouts (30, 30, 35) |
+| 3 | CPU socket frame | rect (240, 130, 360, 250), a 120 px square centered on (300, 190) | `SOCKET_FRAME` (200, 200, 205) |
+| 4 | CPU socket pin field | rect (252, 142, 348, 238) | `SOCKET_FIELD` (225, 225, 230) |
+| 5 | CPU socket pins | **3×3 px** dots, each `rectangle((256+8i, 146+8j, 258+8i, 148+8j))` (Pillow rectangle corners are inclusive), for **i, j ∈ 0..11 inclusive**: a 12×12 grid of 144 dots, the first covering (256..258, 146..148), the last (344..346, 234..236), all inside the pin field | `SOCKET_PIN` (150, 150, 155) |
+| 6 | Retention lever | line (368, 140)→(368, 250), width 4, then line (352, 250)→(368, 250), width 4 | `SOCKET_FRAME` |
+| 7 | RAM slots ×4 | for each x ∈ {420, 445, 470, 495}: slot rect (x, 90, x+14, 330); then notch rect (x, 200, x+14, 206) in `PCB`; then end clips (x, 90, x+14, 98) and (x, 322, x+14, 330) | slot (20, 20, 20); clips (240, 240, 240) |
+| 8 | 24-pin power header | rect (545, 110, 570, 300); then holes 4×4 px, each `rectangle((549+10i, 114+10j, 552+10i, 117+10j))`, i∈{0,1}, j∈0..18 | (230, 230, 230); holes (40, 40, 40) |
+| 9 | PCIe slots | rects (60, 400, 420, 414), (60, 450, 300, 464), (60, 500, 300, 514) | (20, 20, 20) |
+| 10 | Chipset heatsink | rect (470, 440, 530, 500), a 60 px square; then fins = horizontal lines every 8 px from y=446 to 494 (7 lines), x 470→530, width 2 | (120, 120, 128); fins (90, 90, 98) |
+| 11 | SATA ports ×4 | rects (x, 530, x+18, 560) for x ∈ {440, 468, 496, 524} | (40, 70, 170) |
+
+The retention lever (row 6) sits 8 px right of the frame's edge at x = 360 and overlaps nothing but
+the PCB. Its bottom arm runs x 352→368, overlapping the frame's bottom-right corner (x 352–360,
+y ≈ 248–252) in the frame's own color, so no detail is lost.
 
 Why these geometry choices:
 - The socket is the largest square on the board and the only one with a pin texture and a lever.
   The chipset is deliberately half its size, with fins.
 - The nearest RAM slot edge (x=420) is 120 px = 0.2 from the target, beyond the 0.15 partial
   radius, so tapping a RAM slot is a miss.
-- The socket's half-width is 0.1. The 0.08 full-credit radius therefore lies inside the socket,
-  and the 0.15 partial radius reaches just past its edge.
+- The socket's half-width is 60 px = 0.1, so the 0.1 full-credit radius is the socket's inscribed
+  circle. It touches the edge midpoints and covers π/4 ≈ 79% of the socket's area. The socket's
+  corners are 84.9 px = 0.1414 away, inside the 0.15 partial radius, so **every tap on the
+  socket earns at least partial credit**. Only its four corner regions give "Close!". An earlier
+  draft used 0.08 (48 px), which covered only about 50% of the socket. Half of all correct
+  identifications would have shown "Close!", which is wrong for a "which component is this"
+  question.
+- Pins are 3×3 px, not 1×1. The image shows at roughly 350 px wide on a phone (about 0.58×), where
+  a 1 px dot averages away into the grey field. A 3 px dot stays about 1.75 px, so the pin texture
+  that distinguishes the socket from the chipset survives. The 8 px pitch leaves 5 px of field
+  between dots.
 
 **halfcourt.png.** No text. Scale is 11 px/ft, horizontal center x = 300, baseline at the top.
 Target feature: the free-throw line center, `TX, TY = 300, 249`, giving target (0.5, 0.415).
-All lines are `LINE_WHITE`, width 3 unless noted.
+All lines are `LINE_WHITE`, width 3 unless noted. **Draw the rows in table order, top to bottom.**
+The free-throw line (the target feature) is last on purpose, so nothing drawn later can cover the
+target pixel.
 
-| Element | Geometry | Color |
-|---|---|---|
-| Floor | rect (25, 40, 575, 557): 50 ft wide × 47 ft deep | `FLOOR` (217, 160, 102) |
-| Lane (paint) | filled rect (212, 40, 388, 249): 16 ft wide, baseline to 19 ft; then outlined | `LANE` (181, 70, 47); outline white |
-| Free-throw line | line (212, 249)→(388, 249). **Drawn after the lane fill and the FT circle.** | white |
-| Free-throw circle | ellipse outline, bbox (234, 183, 366, 315): radius 66 = 6 ft around (300, 249) | white |
-| Backboard | line (267, 84)→(333, 84), width 4: 6 ft wide, 4 ft from baseline | white |
-| Hoop | ellipse outline, bbox (292, 90, 308, 106), radius 8 around (300, 98), width 3 | `HOOP` (255, 120, 0) |
-| 3-pt corner lines | lines (58, 40)→(58, 196) and (542, 40)→(542, 196): 3 ft from the sidelines | white |
-| 3-pt arc | `arc` bbox (39, −163, 561, 359): radius 261 = 23.75 ft around (300, 98); start 22°, end 158° (Pillow degrees, clockwise from 3 o'clock, so it sweeps through the bottom) | white |
-| Court outline | rect outline (25, 40, 575, 557) | white |
-| Center circle (half) | `arc` bbox (234, 491, 366, 623), start 180°, end 360° | white |
+| # | Element | Geometry | Color |
+|---|---|---|---|
+| 1 | Floor | rect (25, 40, 575, 557): 50 ft wide × 47 ft deep | `FLOOR` (217, 160, 102) |
+| 2 | Lane (paint) | filled rect (212, 40, 388, 249): 16 ft wide, baseline to 19 ft; then outlined | `LANE` (181, 70, 47); outline white |
+| 3 | Free-throw circle | ellipse outline, bbox (234, 183, 366, 315): radius 66 = 6 ft around (300, 249) | white |
+| 4 | Backboard | line (267, 84)→(333, 84), width 4: 6 ft wide, 4 ft from baseline | white |
+| 5 | Hoop | ellipse outline, bbox (292, 90, 308, 106), radius 8 around (300, 98), width 3 | `HOOP` (255, 120, 0) |
+| 6 | 3-pt corner lines | lines (58, 40)→(58, 196) and (542, 40)→(542, 196): 3 ft from the sidelines | white |
+| 7 | 3-pt arc | `arc` bbox (39, −163, 561, 359): radius 261 = 23.75 ft around (300, 98); start 22°, end 158° (Pillow degrees, clockwise from 3 o'clock, so it sweeps through the bottom) | white |
+| 8 | Court outline | rect outline (25, 40, 575, 557) | white |
+| 9 | Center circle (half) | `arc` bbox (234, 491, 366, 623), start 180°, end 360° | white |
+| 10 | Free-throw line | line (212, 249)→(388, 249) | white |
 
 Why these geometry choices:
 - The arc meets the corner lines at y ≈ 98 + √(261² − 242²) ≈ 196, hence the 22°/158° angles.
+- `fullCreditRadius` is **0.08** = 48 px, about 28 screen px at a phone width of roughly 350 px
+  (0.58×). That is wider than a fingertip, so a deliberate tap on the middle of the line reads as
+  "Correct!". The first draft's 0.05 (30 px, about 17 screen px) was narrower than a fingertip, so
+  many correct taps would have shown "Close!". That is the same failure the motherboard's 0.08 → 0.1
+  change fixed. Full credit covers the middle 96 px of the 176 px line (55%).
 - The free-throw line's half-length is 88 px = 0.1467, inside the 0.15 partial radius, so any
-  tap on the line earns at least partial credit.
+  tap on the line earns at least partial credit. A tap on the outer 40 px at each end
+  (48–88 px from center) shows "Close!".
 - The hoop is 151 px = 0.2517 from the target, so it's a miss. This question is deliberately
-  easy (party tone).
+  easy (party tone): the whole line scores, and the middle half is full credit.
 
 ### Validation
 
-**Step 1: offline, real validator.** Put the script in the scratchpad and run it from `backend/`
-with `../.venv/bin/python`. For each of the two files it asserts:
+**Step 1: offline checks, split across two interpreters.** Neither Python can do all the checks
+on its own, as verified on this machine:
+- `.venv` has pydantic and the app's schemas, but **no Pillow** (`No module named 'PIL'`).
+- The local `python3` has Pillow 12.3.0 but **no pydantic**.
+
+So step 1 is two scratchpad scripts. Both read the committed files in `sample_games/`, not the
+generator's in-memory data. Do not install Pillow into `.venv` just for this; that changes a shared
+environment for a throwaway check.
+
+**Step 1a (`validate_schema.py`, `.venv`).** Run it from `backend/` with `PYTHONPATH` set:
+
+```bash
+cd backend && PYTHONPATH=. ../.venv/bin/python <scratchpad>/validate_schema.py
+```
+
+`PYTHONPATH=.` is required. When Python runs a script *file*, it puts the script's own directory
+(the scratchpad) at the front of `sys.path`, not the current directory. Without it,
+`from app.schemas.admin import QuestionCreate, GameCreate` fails with `No module named 'app'`
+(verified). An earlier "import confirmed" check had used `python -c`, which does put the current
+directory on the path. The script reads `../sample_games/<file>`. It covers items 1–4 and 6
+below; item 5 is step 1b.
+
+**Step 1b (`validate_images.py`, local `python3`).** Run it from the repository root:
+`python3 <scratchpad>/validate_images.py`. It covers item 5 below, plus item 6's
+reporting for its own checks.
+
+Both scripts must exit 0. For each of the two files, the checks are:
 1. `bundle["format"] == "buzzer/game"`, `bundle["version"] == 1`, and `GameCreate(**bundle["game"])`
    succeeds.
 2. For every question:
@@ -603,26 +708,37 @@ with `../.venv/bin/python`. For each of the two files it asserts:
    `COMPLETENESS`.
 4. `points_value` follows the table in "`points_value` rule". Every `COMPLETENESS` question has
    `answer_data == {}`.
-5. Each `click_region` image:
+5. *(Step 1b.)* Each `click_region` image:
    - base64-decodes with `validate=True`;
    - starts with `b"\x89PNG\r\n\x1a\n"`;
    - opens in Pillow as `(600, 600)`;
-   - is ≤ 30 KB decoded. If it's over, reduce the pin-dot density; don't switch to palette mode.
+   - is ≤ 30 KB decoded. If it's over, **validation fails, and that is the end of the run.** The
+     generator never falls back to a different geometry: no smaller pins, no palette mode, no
+     lower resolution. The committed image must match the tables in "Images" exactly. To fix an
+     oversize image, revise this spec first (the geometry table, its rationale, and anything
+     derived from it), then regenerate.
    - Pixel color checks: the pixel at `(round(x·600), round(y·600))` is:
      - motherboard: ∈ {`SOCKET_FRAME`, `SOCKET_FIELD`, `SOCKET_PIN`};
      - half-court: == `LINE_WHITE`.
    - The pixel at `(300, 98)` on the half-court is not `LINE_WHITE`. This confirms the target
      check isn't passing only because everything is white.
-6. Print one PASS/FAIL line per question, in the form `file Q<n> <type> <grading>`, and exit
-   non-zero on any failure.
+6. Each script prints one PASS/FAIL line per question it checks, in the form
+   `file Q<n> <type> <grading>`, and exits non-zero on any failure.
 
 **Step 2: live import and round-trip.**
 1. `docker compose up -d`. The backend was not running when this spec was written; MySQL and
    Redis were.
 2. Log in as admin to get `$TOKEN` (README "Import a course roster" shows the call).
-3. `POST /api/admin/games/import` each file (`-F "file=@sample_games/<file>"`). Expect 201.
-4. `GET /api/admin/games/{id}/export` for each new game.
-5. Compare with parsed JSON, not text. What `export_game` (`backend/app/routers/admin.py`) emits,
+3. **Remove earlier copies first.** Import does not deduplicate, so re-running this step would
+   leave duplicate games. `GET /api/admin/games` and, for every game whose `title` is exactly
+   `"Computer Hardware Fundamentals"` or `"Sports Challenge"`, `DELETE /api/admin/games/{id}`
+   (expect 204). This matches only these two exact titles, and it must: `delete_game` also
+   deletes that game's sessions and scores, so never delete by anything looser than an exact
+   title match. On a first run the list has no matches, and nothing is deleted.
+4. `POST /api/admin/games/import` each file (`-F "file=@sample_games/<file>"`). Expect 201. Record
+   each new game's `id`.
+5. `GET /api/admin/games/{id}/export` for each new game.
+6. Compare with parsed JSON, not text. What `export_game` (`backend/app/routers/admin.py`) emits,
    verified in source:
    - top level: exactly `format`, `version`, `game`, `questions`;
    - `game`: exactly `title`, `description`, `max_players`;
@@ -642,31 +758,91 @@ with `../.venv/bin/python`. For each of the two files it asserts:
 
    Any extra or missing key is a failure, not something to filter out. It means export changed
    and this spec needs revisiting.
+7. **Leave the two imported games in place.** T6 asks for the files to be imported into the
+   running application. When step 2 ends, exactly one copy of each game exists, and step 3 uses
+   them.
 
-**Step 3: manual, on a real phone.** Create a room that uses each game, with one host and at
-least one phone player. "A tap" below means: tap the image to place the marker, then press
-Submit. The first tap only places the marker; tapping again moves it. For each `click_region`
-question:
+**Step 3: manual, on a real phone.**
+
+Setup:
+- **Host:** sign in to the Host app with the local admin account (the same credentials as step 2).
+  An ADMIN passes `assert_host_can_use_course` / `assert_host_can_use_game` for any course and
+  game, so no access grants are needed.
+- **Course:** a room needs `{game_id, course_id}`. If the Host home page's course list is empty,
+  create a course in the Admin app (Courses) first. Any course works; call it e.g. "T6 test". Do
+  not import a roster: a roster isn't needed, because the phone joins as a guest.
+- **Player:** on the phone, open the join URL or QR code and join as a **guest** (display name +
+  email). `authorise_player` always admits GUEST users.
+- Run **one room per game**, and **play every question of both games in order**, not just the
+  ones listed below. The full run also exercises the 5- and 6-option layouts (see "Player input
+  facts") and every prompt's display.
+
+"A tap" below means: tap the image to place the marker, then press Submit. The first tap only
+places the marker; tapping again moves it. Since each question is answered once per room, a
+check that needs several different answers to the same question (Correct / Close / Incorrect)
+needs either several phone players in the room or several runs of the game. Either is fine.
+
+For each `click_region` question:
 - the image renders on the phone, and "No image configured" does not appear;
 - a tap on the target shows "Correct!";
-- a tap just outside the full-credit radius shows "Close!", e.g.:
-  - socket corner, about (0.40, 0.22);
-  - end of the free-throw line;
+- a tap between the full-credit and partial-credit radii shows "Close!". The probes below sit well
+  inside that band, at least 10 px from either boundary, so an imprecise finger doesn't flip the
+  result. Distances are to the target as it's stored, (0.5, 0.3167) and (0.5, 0.415):
+  - **motherboard (250, 140) px** = (0.4167, 0.2333) normalized. It's on the socket frame, inside
+    its top-left corner: dx = 0.0833, dy = 0.0834, distance **0.1179** (70.7 px). That's between
+    0.1 full (60 px) and 0.15 partial (90 px), with 10.7 px and 19.3 px of margin.
+  - **half-court (230, 249) px** = (0.3833, 0.415) normalized. It's on the free-throw line, 70 px
+    left of center: distance **0.1167** (70 px). That's between 0.08 full (48 px) and 0.15 partial
+    (90 px), with 22 px and 20 px of margin.
+- a second half-court tap at **(255, 249) px** = (0.425, 0.415) shows "Correct!". It's 45 px from
+  center (distance **0.075**), just inside the new 0.08 full radius. This confirms the widening
+  from 0.05 took effect, since under 0.05 it would have shown "Close!". (Goldfish suggested this
+  point as a "Close!" probe for the old 0.05 radius. Under 0.08 it's a full-credit probe, and
+  (230, 249) takes over the "Close!" check.)
 - a tap on a RAM slot / the hoop shows "Incorrect";
 - the host results heatmap renders over the image.
 
+For each `COMPLETENESS` question (File 1: Q11 `multi_select`, Q12 `numeric_estimate`; File 2: Q11
+`multiple_choice`, Q12 `numeric_estimate`); see "`COMPLETENESS` questions … are safe" above:
+- the phone shows "Answer recorded!";
+- the **host results screen** renders:
+  - MC/MS show per-option bars with none marked correct;
+  - `numeric_estimate` shows a histogram with no green bucket and no "Correct value" line;
+  - nothing is blank, and the page doesn't crash.
+
+After each game's last question (both games end on a `COMPLETENESS` `numeric_estimate`, so this
+covers the path right after one), check:
+- **both game-over screens** render fully:
+  - the host's recap card for every question, with the `COMPLETENESS` cards tagged
+    "Participation" and the `numeric_estimate` ones showing only "average guess";
+  - the phone's recap row for every question, with the `COMPLETENESS` rows showing "●" and no
+    "correct answer" line;
+- neither screen shows an error or ends up empty.
+
 Also check that:
 - the motherboard socket is recognizable at phone size;
-- `26.2` can be typed and scores full credit;
-- each `COMPLETENESS` `numeric_estimate` shows "Answer recorded!".
+- `26.2` can be typed and scores full credit.
 
 ### Commit
 
-Commit only the two JSON files on `feature/t6`, with the message
-`feat: add T6 sample quiz JSON files for grodriguez34`. Do not commit the scratchpad scripts or
-standalone PNGs.
+Two commits on `feature/t6`, in this order:
 
-No CLAUDE.md sync is needed: `sample_games/` has no context file, and no source code changes.
+1. **Design commit, before any implementation.** Commit this finalized spec, plus any
+   context-documentation (`CLAUDE.md`) changes made during design, as a `docs:` commit. The
+   generator parses the committed spec, so the spec has to be final and committed before the
+   generator runs. That way the JSON is derived from a recorded version.
+2. **Implementation.** Write the generator and validation scripts in the scratchpad. Generate the
+   two files, then run Validation steps 1–3.
+3. **Implementation commit.** Commit only the two finished `sample_games/` JSON files, with the
+   message `feat: add T6 sample quiz JSON files for grodriguez34`. Do not commit the scratchpad
+   scripts or standalone PNGs.
+
+If implementation finds a problem that needs a spec change (e.g. an oversize image, or the socket
+unrecognizable on the phone), revise the spec and commit it as its own `docs:` commit. Then
+regenerate. Never hand-edit the generated JSON so that it drifts from the spec.
+
+The implementation commit needs no CLAUDE.md sync: `sample_games/` has no context file, and no
+source code changes.
 
 ### Out of scope
 
@@ -678,10 +854,17 @@ records the problem.
 ### Known risks
 
 - **Recognizability at phone size.** The unlabeled motherboard hasn't been seen on a phone yet.
-  Step 3 is the gate; if it fails, enlarge the socket and its pins and move the radii with it
-  (the target is re-derived automatically).
-- **Pixel assertions depend on draw order.** The free-throw line must be drawn after the lane
-  fill and the FT circle, or the target pixel may not be white.
+  The pins are already 3×3 px for this reason. Step 3 is the gate. If it still fails, revise
+  this spec first (see Commit), then regenerate:
+  - enlarge the socket and its pins in the motherboard table;
+  - update `answer_data` radii and the Step 3 probes to match;
+  - keep `fullCreditRadius` equal to the socket's half-width, as a fraction of the image.
+
+  The generator asserts its computed target against the spec's JSON, so a geometry change that
+  moves the target also needs the JSON updated.
+- **Pixel assertions depend on draw order.** The half-court table is in draw order, with the
+  free-throw line last. Reordering it can leave the target pixel non-white, and step 1b would
+  then fail.
 - **Loose unit matching.** Accepted answers are hertz, gigahertz and megahertz, each spelled out
   and abbreviated. `megahertz`/`MHz` are listed explicitly rather than relying on edit distance:
   `"megahertz"` is 2 edits from `"gigahertz"`, so without its own entry it would be rejected
