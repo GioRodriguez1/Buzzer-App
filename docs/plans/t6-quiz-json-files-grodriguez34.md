@@ -728,6 +728,41 @@ Both scripts must exit 0. For each of the two files, the checks are:
 **Step 2: live import and round-trip.**
 1. `docker compose up -d`. The backend was not running when this spec was written; MySQL and
    Redis were.
+
+   **Preflight: the database's migration state must match the checked-out branch.** Run
+   `docker compose exec -T backend alembic heads` and `docker compose exec -T backend alembic
+   current`. The backend container mounts `./backend`, so both read this branch's
+   `backend/app/migrations/versions/`. Continue only if `current` prints exactly the revision
+   `heads` prints, marked `(head)`. On `feature/t6` that is `004`.
+
+   Stop if `current` names another revision, or fails with `Can't locate revision identified by
+   '<rev>'`. Either means the shared local MySQL was migrated by another branch. This happened
+   during implementation: `feature/t4-frontend`'s `005`/`006` had made `games.course_id` `NOT
+   NULL`, so every import returned 500. The schema no longer matches this branch's models, so an
+   import on it proves nothing about the files.
+
+   **Do not downgrade or reset the shared `buzzer` database.** Other branches' work lives there.
+   Validate against an isolated database instead:
+   - Create it as MySQL root: `CREATE DATABASE buzzer_t6; GRANT ALL PRIVILEGES ON buzzer_t6.* TO
+     'app_user'@'%';`
+   - Put the compose override in the session scratchpad, not the repo. Name it anything **except**
+     `docker-compose.override.yml`, because Compose loads that name automatically and it isn't
+     gitignored. It sets only `services.backend.environment.DATABASE_URL` to the `.env` URL with
+     the database name `buzzer_t6`, using `${MYSQL_PASSWORD}` interpolation so the password is
+     never written to a file.
+   - Recreate the backend with it:
+     `docker compose -f docker-compose.yml -f <scratchpad>/<override>.yml up -d backend`.
+   - Run `docker compose exec -T backend alembic upgrade head`. The backend doesn't migrate on its
+     own; its startup only waits for the schema. `bootstrap_admin` then creates the `.env` admin in
+     the new database within about 5 s.
+   - Re-run the preflight. It must now pass, and `GET /api/health` must report `mysql: connected`.
+
+   Step 3 uses this same isolated backend. Redis stays shared, which is harmless: room codes are
+   random and checked for collisions.
+
+   **Afterwards:** go back to the shared database with a plain `docker compose up -d backend`,
+   without the override. Dropping `buzzer_t6` is the owner's call, since the imported games and
+   test sessions live only there.
 2. Log in as admin to get `$TOKEN` (README "Import a course roster" shows the call).
 3. **Remove earlier copies first.** Import does not deduplicate, so re-running this step would
    leave duplicate games. `GET /api/admin/games` and, for every game whose `title` is exactly
