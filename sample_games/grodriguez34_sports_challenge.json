@@ -1,0 +1,309 @@
+{
+  "format": "buzzer/game",
+  "version": 1,
+  "game": {
+    "title": "Sports Challenge",
+    "description": "A fun, fast sports trivia game for parties: soccer, basketball, football, and more. Includes a tap-the-court question and a distance-estimate question.",
+    "max_players": 150
+  },
+  "questions": [
+    {
+      "type": "multiple_choice",
+      "grading_type": "ACCURACY",
+      "prompt": "How many players does each team have on the field in a standard soccer match?",
+      "config": {
+        "options": [
+          {
+            "type": "text",
+            "value": "9"
+          },
+          {
+            "type": "text",
+            "value": "10"
+          },
+          {
+            "type": "text",
+            "value": "11"
+          },
+          {
+            "type": "text",
+            "value": "12"
+          }
+        ]
+      },
+      "answer_data": {
+        "answer_points": [
+          0,
+          0,
+          1,
+          0
+        ]
+      },
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "true_false",
+      "grading_type": "ACCURACY",
+      "prompt": "Michael Jordan played professional minor-league baseball.",
+      "config": {},
+      "answer_data": {
+        "answer_points": {
+          "true": 1,
+          "false": 0
+        }
+      },
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "fill_in_the_blank",
+      "grading_type": "ACCURACY",
+      "prompt": "Which country hosted the first FIFA World Cup, in 1930?",
+      "config": {
+        "maxLength": 30
+      },
+      "answer_data": {
+        "acceptedAnswers": [
+          "Uruguay"
+        ],
+        "answerPoints": [
+          1
+        ],
+        "editDistance": 1
+      },
+      "time_limit_seconds": 20,
+      "points_value": 1.0
+    },
+    {
+      "type": "multiple_choice",
+      "grading_type": "ACCURACY",
+      "prompt": "In which sport is a shuttlecock used?",
+      "config": {
+        "options": [
+          {
+            "type": "text",
+            "value": "Badminton"
+          },
+          {
+            "type": "text",
+            "value": "Tennis"
+          },
+          {
+            "type": "text",
+            "value": "Squash"
+          },
+          {
+            "type": "text",
+            "value": "Table tennis"
+          }
+        ]
+      },
+      "answer_data": {
+        "answer_points": [
+          1,
+          0,
+          0,
+          0
+        ]
+      },
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "multi_select",
+      "grading_type": "ACCURACY",
+      "prompt": "Which of these sports are played with a net dividing the two sides? Select all that apply.",
+      "config": {
+        "options": [
+          {
+            "type": "text",
+            "value": "Volleyball"
+          },
+          {
+            "type": "text",
+            "value": "Tennis"
+          },
+          {
+            "type": "text",
+            "value": "Badminton"
+          },
+          {
+            "type": "text",
+            "value": "Basketball"
+          },
+          {
+            "type": "text",
+            "value": "Soccer"
+          }
+        ]
+      },
+      "answer_data": {
+        "answer_points": [
+          1,
+          1,
+          1,
+          -1,
+          -1
+        ]
+      },
+      "time_limit_seconds": 25,
+      "points_value": 3.0
+    },
+    {
+      "type": "numeric_estimate",
+      "grading_type": "ACCURACY",
+      "prompt": "How long is a marathon, in miles?",
+      "config": {
+        "unit": "miles"
+      },
+      "answer_data": {
+        "correctValue": 26.2,
+        "fullCreditTolerance": 0.2,
+        "partialCreditTolerance": 2,
+        "partialCreditRatio": 0.5
+      },
+      "time_limit_seconds": 20,
+      "points_value": 2.0
+    },
+    {
+      "type": "click_region",
+      "grading_type": "ACCURACY",
+      "prompt": "Here's a basketball half-court. Tap the center of the free-throw line!",
+      "config": {
+        "image": {
+          "data": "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hAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQBCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCAAXNLcEMI7FatP1j3w8r60bCCEkKt/xj6CLIIRQf/xO/OCiCEII04tfp3od/7CiCEIIpSfwzD61//ihv+771+UQhBAu379Ba7T9wdufQ/MrighCCGMncPz2NH/joSLKIQghDJ7AEmJzqIhyCEIIlSdw76ckhyCEMGACyy/K3gFRDiG8xRqc/2L2aYWk/QkP+hpHEEKoKoHVvKVLu4VyCEIINQ+CRkMQQujtPcxquqi28+VoIQghHDsOrfW+kp0WyiEIIaT7IQ+OSUEIIctxqGNSEELwg41++M6lIISggloIQggqqIUghKCCWghCCBVWMMmtMV1vn9FChBDy/kx5rBJCCE5EnZFqIUIIKqiFWogQggpqoRYihFD5G4xhlUAIyXWbqNU45yfdgxCCGyCtIQghuDToYiEIIbjoZd1ACMGlQRcLQQjBZS2rCkIIDvesIQghGFysLQghGGWsJAghuEfGXTMghAAghGAcNBSCEAKAEIIbGq02CCGEWxytLQghAAghhNtk3DIDQggAQghu3LDyIIQQbuWwziCEACCEACCEEO4XDfeOghACgBACgBACgBBCuEAYLhOCEAKAEAKAEAKAEAKAEBLe8RmPBQgh4T2gsfIghAAghAAghAAghABwyNX17X1fH+vr892CAjCOm7sHEyEACCEARBlHowBgIgQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQRACAFACAFACAFACAFACAEgh39NwHtn3YQ5VwAAAABJRU5ErkJggg==",
+          "contentType": "image/png"
+        }
+      },
+      "answer_data": {
+        "target": {
+          "x": 0.5,
+          "y": 0.415
+        },
+        "fullCreditRadius": 0.08,
+        "partialCreditRadius": 0.15,
+        "partialCreditRatio": 0.5
+      },
+      "time_limit_seconds": 20,
+      "points_value": 2.0
+    },
+    {
+      "type": "true_false",
+      "grading_type": "ACCURACY",
+      "prompt": "Golf has been played on the Moon.",
+      "config": {},
+      "answer_data": {
+        "answer_points": {
+          "true": 1,
+          "false": 0
+        }
+      },
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "fill_in_the_blank",
+      "grading_type": "ACCURACY",
+      "prompt": "The Stanley Cup is the championship trophy of which sport?",
+      "config": {
+        "maxLength": 30
+      },
+      "answer_data": {
+        "acceptedAnswers": [
+          "hockey",
+          "ice hockey"
+        ],
+        "answerPoints": [
+          1,
+          1
+        ],
+        "editDistance": 1
+      },
+      "time_limit_seconds": 20,
+      "points_value": 1.0
+    },
+    {
+      "type": "multiple_choice",
+      "grading_type": "ACCURACY",
+      "prompt": "How many points is a touchdown worth in American football, before the extra point?",
+      "config": {
+        "options": [
+          {
+            "type": "text",
+            "value": "3"
+          },
+          {
+            "type": "text",
+            "value": "6"
+          },
+          {
+            "type": "text",
+            "value": "7"
+          },
+          {
+            "type": "text",
+            "value": "2"
+          }
+        ]
+      },
+      "answer_data": {
+        "answer_points": [
+          0,
+          1,
+          0,
+          0
+        ]
+      },
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "multiple_choice",
+      "grading_type": "COMPLETENESS",
+      "prompt": "Which sport do you most enjoy watching?",
+      "config": {
+        "options": [
+          {
+            "type": "text",
+            "value": "Soccer"
+          },
+          {
+            "type": "text",
+            "value": "Basketball"
+          },
+          {
+            "type": "text",
+            "value": "American football"
+          },
+          {
+            "type": "text",
+            "value": "Baseball"
+          },
+          {
+            "type": "text",
+            "value": "Tennis"
+          },
+          {
+            "type": "text",
+            "value": "Other"
+          }
+        ]
+      },
+      "answer_data": {},
+      "time_limit_seconds": 20,
+      "points_value": 1.0
+    },
+    {
+      "type": "numeric_estimate",
+      "grading_type": "COMPLETENESS",
+      "prompt": "Roughly how many hours of sports do you watch in a typical week?",
+      "config": {
+        "unit": "hours"
+      },
+      "answer_data": {},
+      "time_limit_seconds": 20,
+      "points_value": 1.0
+    }
+  ]
+}
