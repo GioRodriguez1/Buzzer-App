@@ -10,8 +10,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ..database import Base
 
 if TYPE_CHECKING:
+    from .course import Course
     from .session import GameSession, SessionScore
-    from .user import User, UserGameAccess
 
 
 class Game(Base):
@@ -23,8 +23,10 @@ class Game(Base):
         Text, nullable=False, default="", server_default=sa.text("''")
     )
     max_players: Mapped[int] = mapped_column(Integer, default=150, nullable=False)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
+    course: Mapped[Course] = relationship("Course", back_populates="games")
     questions: Mapped[list[Question]] = relationship(
         "Question",
         back_populates="game",
@@ -33,9 +35,6 @@ class Game(Base):
     )
     sessions: Mapped[list[GameSession]] = relationship(
         "GameSession", back_populates="game"
-    )
-    user_access: Mapped[list[UserGameAccess]] = relationship(
-        "UserGameAccess", back_populates="game", cascade="all, delete-orphan"
     )
 
 
@@ -63,17 +62,3 @@ class Question(Base):
     scores: Mapped[list[SessionScore]] = relationship(
         "SessionScore", back_populates="question"
     )
-
-
-class UserGameAccess(Base):
-    __tablename__ = "user_game_access"
-
-    user_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
-    )
-    game_id: Mapped[int] = mapped_column(
-        ForeignKey("games.id", ondelete="CASCADE"), primary_key=True
-    )
-
-    user: Mapped[User] = relationship("User", back_populates="game_access")
-    game: Mapped[Game] = relationship("Game", back_populates="user_access")

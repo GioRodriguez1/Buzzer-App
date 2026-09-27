@@ -5,8 +5,10 @@
 Source root of the **Host app**: the large-screen display a teacher shows while running a quiz. A
 host signs in, creates a room from a course and quiz, shows the QR code and room code so players
 can join, and then steps through the questions (lobby, question, results, game over) while
-watching live answer counts. It is one of three separate frontends (`host`, `player`, `admin`)
-under `frontend/`, each with its own `src/`, `package.json` and Vite config.
+watching live answer counts. As of T4, the same app also lets a host manage games and their
+questions, and a course roster, directly — capabilities that used to require the Admin app. It is
+one of three separate frontends (`host`, `player`, `admin`) under `frontend/`, each with its own
+`src/`, `package.json` and Vite config.
 
 ## Contents
 
@@ -15,16 +17,16 @@ Files directly in this directory:
 | File | What it does |
 |---|---|
 | `main.tsx` | Entry point (loaded by `../index.html`). Renders `<App />` inside `<StrictMode>` into the `#root` element and imports `index.css`. |
-| `App.tsx` | Router. `BrowserRouter` with `basename={import.meta.env.BASE_URL}`. Routes: `/login` → `LoginPage`; `/home` → `HomePage`; `/game/:code` → `GameLayout` with nested `lobby`, `question`, `results`, `gameover`; anything else redirects to `/login`. `/home` and `/game/:code` are wrapped in a local `RequireAuth`, which only checks that `localStorage['token']` exists and otherwise redirects to `/login`. |
+| `App.tsx` | Router. `BrowserRouter` with `basename={import.meta.env.BASE_URL}`. Routes: `/login` → `LoginPage`; `/home` → `HomePage`; `/games` → `GamesPage` (T4); `/games/:gameId/questions` → `QuestionEditorPage` (T4); `/courses/:courseId/roster` → `RosterPage` (T4); `/game/:code` → `GameLayout` with nested `lobby`, `question`, `results`, `gameover`; anything else redirects to `/login`. All of the above except `/login` are wrapped in a local `RequireAuth`, which only checks that `localStorage['token']` exists and otherwise redirects to `/login`. |
 | `index.css` | The three Tailwind directives (`@tailwind base/components/utilities`), `box-sizing: border-box` on everything, and a dark page background (`#0f172a`) with light text (`#f8fafc`) on `body`. |
 
 Subdirectories (each has its own `CLAUDE.md` with per-file detail):
 
 | Directory | What's in it |
 |---|---|
-| `pages/` | Route screens: `LoginPage`, `HomePage`, and `game/` (`GameLayout` plus `LobbyPage`, `QuestionPage`, `ResultsPage`, `GameOverPage`). `GameLayout` owns the socket.io connection and all live game state and shares it with the four game pages through `useGame()`. |
+| `pages/` | Route screens: `LoginPage`, `HomePage`, `GamesPage`/`QuestionEditorPage`/`RosterPage` (T4, copied from Admin and repointed), and `game/` (`GameLayout` plus `LobbyPage`, `QuestionPage`, `ResultsPage`, `GameOverPage`). `GameLayout` owns the socket.io connection and all live game state and shares it with the four game pages through `useGame()`. |
 | `components/` | `ui/` primitives: `Button`, `Card` (+ `CardHeader`, `CardContent`), `Input`, `TimerBar`. |
-| `lib/` | `api.ts` (`api.get/post/delete` fetch wrapper over `/api` with bearer token) and `utils.ts` (`cn` class-name helper). |
+| `lib/` | `api.ts` (`api.get/post/put/patch/delete/postForm/download` fetch wrapper over `/api` with bearer token — gained `put`/`patch`/`postForm`/`download` in T4, previously just `get/post/delete`) and `utils.ts` (`cn` class-name helper). |
 | `types/` | `game.ts`, described below. It has no `CLAUDE.md` of its own since it is a single file. |
 
 ### types/game.ts
@@ -46,7 +48,11 @@ TypeScript-only definitions for the data the host exchanges with the server over
 - **Flow:** `main.tsx` → `App.tsx` → `LoginPage` → `HomePage` (create or rejoin a room) → `/game/<code>/lobby` → question / results for each question → `gameover` → back to `/home`. In-game screen changes are driven by socket events handled in `pages/game/GameLayout.tsx`.
 - **Dependency direction inside `src/`:** `pages` import from `components`, `lib` and `types`; `components` import from `lib`; `lib` and `types` import nothing local.
 - **Player link:** the lobby QR code and the panel in `GameLayout` encode `<origin>/player/join?code=<code>`, which should correspond to the Player app's `/join` route (the `/player/` prefix is assumed from the hardcoded URLs; I have not read the player's Vite config). See `../../player/src/`.
-- **Backend links:** REST via `lib/api` (paths under `/api`: `/auth/login`, `/game/my-courses`, `/game/my-games`, `/game/my-active-sessions`, `/game/rooms`, `/game/rooms/<code>`, `/game/sessions/<id>`), plus `/api/auth/exchange-temp` and `/api/auth/oauth2-callback` used directly by `LoginPage`, and socket.io at `/socket.io`.
+- **Backend links:** REST via `lib/api` (paths under `/api`: `/auth/login`, `/game/my-courses`,
+  `/game/rooms`, `/game/rooms/<code>`, `/game/sessions/<id>`; as of T4, also `/game/games*`,
+  `/game/courses/<id>/roster*`, and `/game/my-sessions` — the last two replacing `/game/my-games`
+  and `/game/my-active-sessions`, which were removed), plus `/api/auth/exchange-temp` and
+  `/api/auth/oauth2-callback` used directly by `LoginPage`, and socket.io at `/socket.io`.
 - **Dev/build config (outside `src/`, read from `../vite.config.ts`):** dev server on port 5173, proxying `/api` and `/socket.io` (with WebSocket support) to `http://localhost:8000`. Production builds use `base: '/host/'`, which is what `import.meta.env.BASE_URL` resolves to for the router `basename`.
 
 ## Gotchas

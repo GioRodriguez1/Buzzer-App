@@ -39,20 +39,21 @@ function AdminLayout() {
           <h1 className="text-lg font-bold text-white">Buzzer Admin</h1>
         </div>
         <nav className="flex-1 p-3 space-y-1">
-          <NavLink to="/courses" className={linkClass}>
-            <BookOpen size={16} /> Courses
-          </NavLink>
           <NavLink to="/users" className={linkClass}>
             <Users size={16} /> Users
           </NavLink>
+          <NavLink to="/courses" className={linkClass}>
+            <BookOpen size={16} /> Courses
+          </NavLink>
+          <div className="my-2 border-t border-slate-700" />
           <NavLink to="/games" className={linkClass}>
             <Gamepad2 size={16} /> Games
           </NavLink>
-          <NavLink to="/guests" className={linkClass}>
-            <UserX size={16} /> Guests
-          </NavLink>
           <NavLink to="/sessions" className={linkClass}>
             <History size={16} /> Sessions
+          </NavLink>
+          <NavLink to="/guests" className={linkClass}>
+            <UserX size={16} /> Guests
           </NavLink>
         </nav>
         <div className="p-3 border-t border-slate-700">

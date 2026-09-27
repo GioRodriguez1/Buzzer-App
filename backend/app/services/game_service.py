@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import json
 import math
 import secrets
 import uuid
 from datetime import datetime, timezone
 
+import bleach
 import structlog
+from pydantic import ValidationError
 from rapidfuzz.distance import Levenshtein
 from redis.asyncio import Redis
 from sqlalchemy import select
@@ -14,10 +17,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..common.exceptions import ConflictError, ForbiddenError, NotFoundError
 from ..models.course import CourseRoster, UserCourseAccess
-from ..models.game import Game, Question, UserGameAccess
+from ..models.game import Game, Question
 from ..models.session import GameSession, SessionScore
 from ..models.user import User
+from ..schemas.admin import (
+    GameCreate,
+    QuestionCreate,
+    QuestionUpdate,
+    RosterEntryPatch,
+    RosterUploadResult,
+)
 from ..schemas.game import ScoreResult
+from . import roster_service
 from . import state_service as state
 
 logger = structlog.get_logger()
@@ -25,6 +36,11 @@ logger = structlog.get_logger()
 # Character set from spec: unambiguous alphanumeric (no 0/O/1/I/L)
 _ROOM_CHARSET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 _MAX_CODE_ATTEMPTS = 5
+
+# buzzer/game import bundle format — shared by admin.import_game and the host-scoped
+# game.import_game route (see import_game_bundle below).
+_SUPPORTED_IMPORT_VERSION = 1
+_PROMPT_TAGS = ["b", "i", "br", "u"]
 
 
 # ---------------------------------------------------------------------------
@@ -69,21 +85,416 @@ async def assert_host_can_use_course(
 
 
 async def assert_host_can_use_game(db: AsyncSession, user: User, game_id: int) -> None:
-    """Admin can use any game; USER must have an entry in user_game_access."""
-    if user.role == "ADMIN":
-        game = await db.get(Game, game_id)
-        if not game:
-            raise NotFoundError(f"Game {game_id} not found")
-        return
+    """Admin can use any game; USER needs HOST role on the game's own course.
+
+    UserGameAccess (a per-game grant independent of course) is gone (T4, Section 5) —
+    course-based HOST access is now the only access model. "Can you use this game"
+    is simply "are you a HOST of this game's course," delegated to
+    assert_host_can_use_course, per t4-ui-restructuring.md's "Concrete follow-on."
+    """
+    game = await db.get(Game, game_id)
+    if not game:
+        raise NotFoundError(f"Game {game_id} not found")
+    await assert_host_can_use_course(db, user, game.course_id)
+
+
+# ---------------------------------------------------------------------------
+# Game import (buzzer/game v1 bundle)
+# ---------------------------------------------------------------------------
+
+
+def _normalize_legacy_options(q: dict) -> dict:
+    """v1 sample_games.json (T6) stores multiple_choice/multi_select options as plain strings;
+    T8 requires {type: "text", value} (or {type: "image", ...}) per item. Convert in place before
+    validation so import doesn't need a second legacy-shape carve-out in validate_structure."""
+    if q.get("type") not in ("multiple_choice", "multi_select"):
+        return q
+    config = q.get("config")
+    if not isinstance(config, dict):
+        return q
+    opts = config.get("options")
+    if not isinstance(opts, list) or not any(isinstance(o, str) for o in opts):
+        return q
+    normalized_opts = [
+        {"type": "text", "value": o} if isinstance(o, str) else o for o in opts
+    ]
+    return {**q, "config": {**config, "options": normalized_opts}}
+
+
+async def import_game_bundle(
+    db: AsyncSession, user: User, raw: bytes, course_id: int
+) -> Game:
+    """
+    Parse a buzzer/game v1 JSON bundle and create a Game (under course_id) and its
+    questions. Shared by admin.import_game and the host-scoped game.import_game — the
+    only difference between callers is which auth dependency gated the request; this
+    function checks the caller may use course_id itself (assert_host_can_use_course is a
+    no-op access check for ADMIN beyond confirming the course exists, and a real HOST
+    check for a USER), so neither router needs its own copy of that check.
+
+    Raises ValueError with a user-facing message on any parse/validation failure —
+    callers translate that into their own HTTP error shape (matching the pre-T4 behavior
+    of a 422 with that message as `detail`).
+    """
+    await assert_host_can_use_course(db, user, course_id)
+
+    try:
+        bundle = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON: {exc}") from exc
+
+    if bundle.get("format") != "buzzer/game":
+        raise ValueError("Unrecognised file format")
+    version = bundle.get("version")
+    if version != _SUPPORTED_IMPORT_VERSION:
+        raise ValueError(
+            f"Unsupported version {version!r}; server supports version "
+            f"{_SUPPORTED_IMPORT_VERSION}"
+        )
+
+    game_data = bundle.get("game", {})
+    try:
+        game_meta = GameCreate(**{**game_data, "course_id": course_id})
+    except Exception as exc:
+        raise ValueError(f"Invalid game metadata: {exc}") from exc
+
+    questions_raw = bundle.get("questions", [])
+    validated_questions: list[QuestionCreate] = []
+    for i, q in enumerate(questions_raw):
+        try:
+            # context={"import": True} lets validate_structure accept a legacy click_region
+            # imageUrl-only question (v1 sample_games.json, T6) with no image — every other
+            # caller (create, update_question's merge) passes no context and stays strict.
+            q = _normalize_legacy_options(q)
+            validated_questions.append(
+                QuestionCreate.model_validate(q, context={"import": True})
+            )
+        except Exception as exc:
+            raise ValueError(f"Question {i + 1} invalid: {exc}") from exc
+
+    game = Game(
+        title=game_meta.title,
+        description=game_meta.description,
+        max_players=game_meta.max_players,
+        course_id=game_meta.course_id,
+    )
+    db.add(game)
+    await db.flush()
+
+    for idx, q in enumerate(validated_questions):
+        clean_prompt = bleach.clean(
+            q.prompt, tags=_PROMPT_TAGS, attributes={}, strip=True
+        )
+        db.add(
+            Question(
+                game_id=game.id,
+                type=q.type,
+                grading_type=q.grading_type,
+                prompt=clean_prompt,
+                prompt_image=q.prompt_image,
+                config=q.config,
+                answer_data=q.answer_data,
+                time_limit_seconds=q.time_limit_seconds,
+                points_value=q.points_value,
+                order_index=idx,
+            )
+        )
+
+    await db.commit()
+    await db.refresh(game)
+    logger.info(
+        "game_imported",
+        game_id=game.id,
+        title=game.title,
+        question_count=len(validated_questions),
+        course_id=course_id,
+    )
+    return game
+
+
+# ---------------------------------------------------------------------------
+# Question CRUD + export — shared by admin.py and the host-scoped game.py
+# routes (see import_game_bundle above for the same pattern: this function
+# checks the caller may use the game's own course_id itself, so neither
+# router needs its own copy of that check).
+# ---------------------------------------------------------------------------
+
+
+async def _get_game_or_404_for_course_use(
+    db: AsyncSession, user: User, game_id: int
+) -> Game:
+    game = await db.get(Game, game_id)
+    if not game:
+        raise NotFoundError(f"Game {game_id} not found")
+    await assert_host_can_use_course(db, user, game.course_id)
+    return game
+
+
+async def list_questions(db: AsyncSession, user: User, game_id: int) -> list[Question]:
+    await _get_game_or_404_for_course_use(db, user, game_id)
+    result = await db.execute(
+        select(Question)
+        .where(Question.game_id == game_id)
+        .order_by(Question.order_index)
+    )
+    return list(result.scalars().all())
+
+
+async def create_question(
+    db: AsyncSession, user: User, game_id: int, body: QuestionCreate
+) -> Question:
+    await _get_game_or_404_for_course_use(db, user, game_id)
+
+    clean_prompt = bleach.clean(
+        body.prompt, tags=_PROMPT_TAGS, attributes={}, strip=True
+    )
+
+    if body.order_index is None:
+        result = await db.execute(
+            select(Question.order_index)
+            .where(Question.game_id == game_id)
+            .order_by(Question.order_index.desc())
+            .limit(1)
+        )
+        max_idx = result.scalar_one_or_none()
+        order_index = (max_idx + 1) if max_idx is not None else 0
+    else:
+        order_index = body.order_index
+
+    question = Question(
+        game_id=game_id,
+        type=body.type,
+        grading_type=body.grading_type,
+        prompt=clean_prompt,
+        prompt_image=body.prompt_image,
+        config=body.config,
+        answer_data=body.answer_data,
+        time_limit_seconds=body.time_limit_seconds,
+        points_value=body.points_value,
+        order_index=order_index,
+    )
+    db.add(question)
+    await db.flush()
+    await db.refresh(question)
+    await db.commit()
+    return question
+
+
+async def update_question(
+    db: AsyncSession, user: User, game_id: int, question_id: int, body: QuestionUpdate
+) -> Question:
+    await _get_game_or_404_for_course_use(db, user, game_id)
 
     result = await db.execute(
-        select(UserGameAccess).where(
-            UserGameAccess.user_id == user.id,
-            UserGameAccess.game_id == game_id,
+        select(Question).where(Question.id == question_id, Question.game_id == game_id)
+    )
+    question = result.scalar_one_or_none()
+    if not question:
+        raise NotFoundError(f"Question {question_id} not found in game {game_id}")
+
+    # prompt_image is nullable and has a real "clear it" affordance in the Admin/Host editor
+    # (unlike config/answer_data, which are never sent as explicit null) — `body.prompt_image
+    # is not None` can't tell "omitted" from "explicitly set to null", so a PUT clearing an
+    # image would silently no-op instead of clearing it. model_fields_set distinguishes the two.
+    prompt_image_provided = "prompt_image" in body.model_fields_set
+
+    # PUT/POST validation symmetry: re-run the same structural check create() runs whenever a
+    # field that check depends on is being changed. grading_type must trigger this too, not just
+    # type/config/answer_data — flipping grading_type alone can leave a stale answer_data from
+    # the question's previous grading mode. prompt_image must trigger it too: a PUT that sets
+    # only prompt_image touches none of the other fields, so without this it would skip
+    # validation (and bogus image data) entirely.
+    if (
+        body.type is not None
+        or body.grading_type is not None
+        or body.config is not None
+        or body.answer_data is not None
+        or prompt_image_provided
+    ):
+        merged = {
+            "type": body.type if body.type is not None else question.type,
+            "grading_type": (
+                body.grading_type
+                if body.grading_type is not None
+                else question.grading_type
+            ),
+            "prompt": body.prompt if body.prompt is not None else question.prompt,
+            "prompt_image": (
+                body.prompt_image if prompt_image_provided else question.prompt_image
+            ),
+            "config": body.config if body.config is not None else question.config,
+            "answer_data": (
+                body.answer_data
+                if body.answer_data is not None
+                else question.answer_data
+            ),
+            "time_limit_seconds": (
+                body.time_limit_seconds
+                if body.time_limit_seconds is not None
+                else question.time_limit_seconds
+            ),
+            "points_value": (
+                body.points_value
+                if body.points_value is not None
+                else question.points_value
+            ),
+        }
+        try:
+            QuestionCreate(**merged)
+        except ValidationError as exc:
+            raise ValueError(f"Invalid question structure: {exc}") from exc
+
+    if body.type is not None:
+        question.type = body.type
+    if body.grading_type is not None:
+        question.grading_type = body.grading_type
+    if body.prompt is not None:
+        question.prompt = bleach.clean(
+            body.prompt, tags=_PROMPT_TAGS, attributes={}, strip=True
+        )
+    if prompt_image_provided:
+        question.prompt_image = body.prompt_image
+    if body.config is not None:
+        question.config = body.config
+    if body.answer_data is not None:
+        question.answer_data = body.answer_data
+    if body.time_limit_seconds is not None:
+        question.time_limit_seconds = body.time_limit_seconds
+    if body.points_value is not None:
+        question.points_value = body.points_value
+    if body.order_index is not None:
+        question.order_index = body.order_index
+    return question
+
+
+async def delete_question(
+    db: AsyncSession, user: User, game_id: int, question_id: int
+) -> None:
+    await _get_game_or_404_for_course_use(db, user, game_id)
+
+    result = await db.execute(
+        select(Question).where(Question.id == question_id, Question.game_id == game_id)
+    )
+    question = result.scalar_one_or_none()
+    if not question:
+        raise NotFoundError(f"Question {question_id} not found in game {game_id}")
+    await db.delete(question)
+
+
+async def reorder_questions(
+    db: AsyncSession, user: User, game_id: int, order: list[int]
+) -> None:
+    await _get_game_or_404_for_course_use(db, user, game_id)
+
+    result = await db.execute(select(Question).where(Question.game_id == game_id))
+    questions = {q.id: q for q in result.scalars().all()}
+
+    if set(order) != set(questions.keys()):
+        raise ConflictError(
+            "order list must contain exactly the IDs of all questions in this game"
+        )
+
+    for idx, qid in enumerate(order):
+        questions[qid].order_index = idx
+
+
+async def export_game_bundle(
+    db: AsyncSession, user: User, game_id: int
+) -> tuple[str, bytes]:
+    game = await _get_game_or_404_for_course_use(db, user, game_id)
+
+    result = await db.execute(
+        select(Question)
+        .where(Question.game_id == game_id)
+        .order_by(Question.order_index)
+    )
+    questions = result.scalars().all()
+
+    bundle = {
+        "format": "buzzer/game",
+        "version": _SUPPORTED_IMPORT_VERSION,
+        "game": {
+            "title": game.title,
+            "description": game.description,
+            "max_players": game.max_players,
+        },
+        "questions": [
+            {
+                "type": q.type,
+                "grading_type": q.grading_type,
+                "prompt": q.prompt,
+                "prompt_image": q.prompt_image,
+                "config": q.config,
+                "answer_data": q.answer_data,
+                "time_limit_seconds": q.time_limit_seconds,
+                "points_value": q.points_value,
+            }
+            for q in questions
+        ],
+    }
+    safe_title = "".join(c if c.isalnum() or c in " _-" else "_" for c in game.title)
+    filename = f"{safe_title}.json"
+    content = json.dumps(bundle, indent=2, ensure_ascii=False).encode()
+    return filename, content
+
+
+# ---------------------------------------------------------------------------
+# Roster management — shared by admin.py and the host-scoped game.py routes.
+# Only the three operations Host actually needs (list, JSON-rows import,
+# single-entry patch) are mirrored here; the raw Canvas-CSV upload route
+# (admin.upload_roster / roster_service.process_roster_csv) has no caller in
+# either frontend's RosterPage.tsx — both do the CSV parsing and column
+# mapping client-side and post pre-mapped rows — so it is out of scope.
+# ---------------------------------------------------------------------------
+
+
+async def list_roster(
+    db: AsyncSession, user: User, course_id: int
+) -> list[CourseRoster]:
+    await assert_host_can_use_course(db, user, course_id)
+    result = await db.execute(
+        select(CourseRoster)
+        .where(CourseRoster.course_id == course_id)
+        .order_by(CourseRoster.full_name)
+    )
+    return list(result.scalars().all())
+
+
+async def import_roster_rows(
+    db: AsyncSession, user: User, course_id: int, rows: list[dict[str, str]]
+) -> RosterUploadResult:
+    await assert_host_can_use_course(db, user, course_id)
+    result = await roster_service.process_roster_rows(db, course_id, rows)
+    await db.commit()
+    return result
+
+
+async def patch_roster_entry(
+    db: AsyncSession,
+    user: User,
+    course_id: int,
+    roster_id: int,
+    body: RosterEntryPatch,
+) -> CourseRoster:
+    await assert_host_can_use_course(db, user, course_id)
+    result = await db.execute(
+        select(CourseRoster).where(
+            CourseRoster.id == roster_id,
+            CourseRoster.course_id == course_id,
         )
     )
-    if not result.scalar_one_or_none():
-        raise ForbiddenError("You do not have access to this game")
+    entry = result.scalar_one_or_none()
+    if not entry:
+        raise NotFoundError(f"Roster entry {roster_id} not found in course {course_id}")
+    if body.is_active is not None:
+        entry.is_active = body.is_active
+    if body.netid is not None:
+        entry.netid = body.netid.strip().lower()
+    if body.full_name is not None:
+        entry.full_name = body.full_name.strip()
+    if body.email is not None:
+        entry.email = str(body.email).lower()
+    return entry
 
 
 # ---------------------------------------------------------------------------

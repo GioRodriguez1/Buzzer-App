@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
+import { Gamepad2, ListChecks, Users, Download } from 'lucide-react';
 import { api } from '../lib/api';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardHeader } from '../components/ui/card';
 
 interface Course { id: number; name: string; semester: string }
 interface Game { id: number; title: string }
-interface ActiveSession {
+interface SessionItem {
   session_id: string;
   room_code: string;
   status: string;
@@ -18,7 +19,7 @@ interface ActiveSession {
 export default function HomePage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [games, setGames] = useState<Game[]>([]);
-  const [activeSessions, setActiveSessions] = useState<ActiveSession[]>([]);
+  const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [courseId, setCourseId] = useState<number | ''>('');
   const [gameId, setGameId] = useState<number | ''>('');
@@ -29,12 +30,14 @@ export default function HomePage() {
   useEffect(() => {
     Promise.all([
       api.get<Course[]>('/game/my-courses'),
-      api.get<Game[]>('/game/my-games'),
-      api.get<ActiveSession[]>('/game/my-active-sessions'),
+      api.get<Game[]>('/game/games'),
+      api.get<SessionItem[]>('/game/my-sessions'),
     ]).then(([c, g, s]) => {
       setCourses(c);
       setGames(g);
-      setActiveSessions(s);
+      // ABANDONED sessions are deliberately excluded from this list — see
+      // t4-ui-restructuring.md, "Frontend — Host".
+      setSessions(s.filter((session) => session.status !== 'ABANDONED'));
       if (c.length === 1) setCourseId(c[0].id);
       if (g.length === 1) setGameId(g[0].id);
     }).catch(() => setError('Failed to load courses or games. Are you still logged in?'));
@@ -43,11 +46,27 @@ export default function HomePage() {
   async function deleteSession(sessionId: string) {
     try {
       await api.delete(`/game/sessions/${sessionId}`);
-      setActiveSessions(prev => prev.filter(s => s.session_id !== sessionId));
+      setSessions(prev => prev.filter(s => s.session_id !== sessionId));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete session');
     } finally {
       setConfirmDelete(null);
+    }
+  }
+
+  async function downloadSummary(sessionId: string) {
+    try {
+      await api.download(`/game/sessions/${sessionId}/report`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to download summary');
+    }
+  }
+
+  async function downloadScores(sessionId: string) {
+    try {
+      await api.download(`/game/sessions/${sessionId}/export`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to download scores');
     }
   }
 
@@ -74,14 +93,37 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center p-4 gap-4">
-      {activeSessions.length > 0 && (
+      <nav className="w-full max-w-lg flex gap-2">
+        <Link
+          to="/home"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-indigo-600 text-white"
+        >
+          <Gamepad2 size={14} /> Play
+        </Link>
+        <Link
+          to="/games"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 hover:text-slate-100"
+        >
+          <ListChecks size={14} /> Manage Games
+        </Link>
+        <button
+          onClick={() => courseId && navigate(`/courses/${courseId}/roster`)}
+          disabled={!courseId}
+          title={!courseId ? 'Select a course below first' : undefined}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 hover:text-slate-100 disabled:opacity-50 disabled:pointer-events-none"
+        >
+          <Users size={14} /> Roster
+        </button>
+      </nav>
+
+      {sessions.length > 0 && (
         <Card className="w-full max-w-lg border-amber-500/40">
           <CardHeader>
-            <h2 className="text-lg font-semibold text-amber-400">Active Sessions</h2>
-            <p className="text-slate-400 text-sm">You have running games — rejoin one or create a new room below.</p>
+            <h2 className="text-lg font-semibold text-amber-400">My Sessions</h2>
+            <p className="text-slate-400 text-sm">Rejoin a live game, download a finished one, or create a new room below.</p>
           </CardHeader>
           <CardContent className="space-y-2">
-            {activeSessions.map(s => (
+            {sessions.map(s => (
               <div
                 key={s.session_id}
                 className="flex items-center justify-between rounded-lg bg-slate-800 border border-slate-700 px-4 py-3"
@@ -92,8 +134,12 @@ export default function HomePage() {
                   <p className="text-slate-500 text-xs mt-0.5">
                     Room <span className="font-mono text-slate-300">{s.room_code}</span>
                     {' · '}
-                    <span className={s.status === 'IN_PROGRESS' ? 'text-green-400' : 'text-amber-400'}>
-                      {s.status === 'IN_PROGRESS' ? 'In Progress' : 'Lobby'}
+                    <span className={
+                      s.status === 'IN_PROGRESS' ? 'text-green-400' :
+                      s.status === 'COMPLETED' ? 'text-slate-400' :
+                      'text-amber-400'
+                    }>
+                      {s.status === 'IN_PROGRESS' ? 'In Progress' : s.status === 'COMPLETED' ? 'Completed' : 'Lobby'}
                     </span>
                   </p>
                 </div>
@@ -110,9 +156,21 @@ export default function HomePage() {
                     </>
                   ) : (
                     <>
-                      <Button size="sm" variant="outline" onClick={() => navigate(`/game/${s.room_code}/lobby`)}>
-                        Rejoin
-                      </Button>
+                      {(s.status === 'LOBBY' || s.status === 'IN_PROGRESS') && (
+                        <Button size="sm" variant="outline" onClick={() => navigate(`/game/${s.room_code}/lobby`)}>
+                          Rejoin
+                        </Button>
+                      )}
+                      {s.status === 'COMPLETED' && (
+                        <>
+                          <Button size="sm" variant="outline" onClick={() => void downloadSummary(s.session_id)}>
+                            <Download size={12} className="mr-1" /> Summary
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => void downloadScores(s.session_id)}>
+                            <Download size={12} className="mr-1" /> Scores
+                          </Button>
+                        </>
+                      )}
                       <Button size="sm" variant="destructive" onClick={() => setConfirmDelete(s.session_id)}>
                         Delete
                       </Button>

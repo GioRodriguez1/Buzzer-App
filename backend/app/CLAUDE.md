@@ -24,12 +24,12 @@ Top-level modules:
 Subpackages (each has its own `CLAUDE.md`):
 
 - `common/` — auth dependencies, error classes and handlers, logging, rate limiter.
-- `models/` — SQLAlchemy ORM: nine tables in four files.
+- `models/` — SQLAlchemy ORM: eight tables in four files.
 - `schemas/` — Pydantic request/response models for the REST API.
 - `routers/` — HTTP endpoints: `health`, `auth`, `game` (host-facing), `admin`.
 - `services/` — business logic, scoring, Redis game state, imports/exports/report.
 - `websocket/` — the Socket.IO gateway (join, questions, answers, timers, results).
-- `migrations/` — Alembic environment and the three revisions.
+- `migrations/` — Alembic environment and the six revisions.
 
 ## How it fits in
 

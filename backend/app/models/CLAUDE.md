@@ -1,11 +1,11 @@
 # models/
 
-SQLAlchemy 2.0 ORM models (typed `Mapped[...]`) — the MySQL schema as Python. Nine tables in four
+SQLAlchemy 2.0 ORM models (typed `Mapped[...]`) — the MySQL schema as Python. Eight tables in four
 files. This is what Alembic autogenerates from; API/wire shapes live in `schemas/`, not here.
 
 ## Contents
 
-- `__init__.py` — re-exports all nine model classes, in FK-dependency order per its header comment.
+- `__init__.py` — re-exports all eight model classes, in FK-dependency order per its header comment.
   Importing this package is what registers every table on `Base.metadata`.
 - `user.py` — `User` (`users`): UUID string id; nullable unique `netid`, `email`, `username`;
   nullable `password_hash` and `display_name`; global `role` ADMIN / USER / GUEST (default USER);
@@ -13,28 +13,29 @@ files. This is what Alembic autogenerates from; API/wire shapes live in `schemas
 - `course.py` — `Course` (name, semester); `CourseRoster` (per-course netid / full_name / email,
   `is_active`, unique on `(course_id, netid)`); `UserCourseAccess` (composite PK user+course,
   per-course `role` HOST / PLAYER).
-- `game.py` — `Game` (title, description, `max_players` default 150); `Question` (free-form `type`
-  string, `grading_type` ACCURACY / COMPLETENESS, `prompt`, nullable JSON `prompt_image`
+- `game.py` — `Game` (title, description, `max_players` default 150, `course_id` FK ->
+  `courses.id` — added migration 005 for T4, `NOT NULL`, backfilled per-game from `GameSession`
+  history where unambiguous, else a placeholder course); `Question` (free-form `type` string,
+  `grading_type` ACCURACY / COMPLETENESS, `prompt`, nullable JSON `prompt_image`
   (`{data: <base64>, contentType}`, added migration 004 for T8), JSON `config` and `answer_data`,
-  `time_limit_seconds` default 30, float `points_value`, `order_index`); `UserGameAccess`
-  (composite PK user+game, no role column).
+  `time_limit_seconds` default 30, float `points_value`, `order_index`).
 - `session.py` — `GameSession` (UUID id, unique 6-char `room_code`, game, course, nullable host,
   `status` LOBBY / IN_PROGRESS / COMPLETED / ABANDONED, `completed_at`); `SessionScore` (one row
   per answer: float `points_awarded`, `answer_time_ms`, `is_correct`, JSON `answer_data`).
 
 ### Foreign keys
 
-12 FK columns across 6 tables. `users`, `courses` and `games` are the roots and have none. "none"
-under On delete means no `ondelete` is set, so the DB blocks the delete while rows still point at it.
+11 FK columns across 6 tables. `users` and `courses` are the only roots left with no FK of their
+own — `games` gained one (T4). "none" under On delete means no `ondelete` is set, so the DB blocks
+the delete while rows still point at it.
 
 | Column | References | On delete | Notes |
 |---|---|---|---|
 | `course_rosters.course_id` | `courses.id` | CASCADE | |
 | `user_course_access.user_id` | `users.id` | CASCADE | part of the composite PK |
 | `user_course_access.course_id` | `courses.id` | CASCADE | part of the composite PK |
+| `games.course_id` | `courses.id` | none | NOT NULL; added migration 005 for T4 |
 | `questions.game_id` | `games.id` | CASCADE | |
-| `user_game_access.user_id` | `users.id` | CASCADE | part of the composite PK |
-| `user_game_access.game_id` | `games.id` | CASCADE | part of the composite PK |
 | `game_sessions.game_id` | `games.id` | none | NOT NULL |
 | `game_sessions.course_id` | `courses.id` | none | NOT NULL |
 | `game_sessions.host_user_id` | `users.id` | none | nullable |
@@ -42,9 +43,9 @@ under On delete means no `ondelete` is set, so the DB blocks the delete while ro
 | `session_scores.user_id` | `users.id` | none | NOT NULL |
 | `session_scores.question_id` | `questions.id` | none | NOT NULL |
 
-So the roster and the two access tables hang off the roots; `GameSession` ties a `Game`, a `Course`
-and (optionally) a host `User` together; `SessionScore` ties a `GameSession`, a `User` and a
-`Question`.
+So the roster and the access table hang off the roots; `Game` now belongs to a `Course` directly
+(T4); `GameSession` ties a `Game`, a `Course` and (optionally) a host `User` together; `SessionScore`
+ties a `GameSession`, a `User` and a `Question`.
 
 ## How it fits in
 
@@ -57,8 +58,9 @@ The persistence layer under everything else. All seven `services/` files import 
 
 - **Mixed id types.** `User.id` and `GameSession.id` are UUID strings (`String(36)`); every other
   table uses autoincrement ints. FKs to users and sessions are `String(36)`.
-- **Two role concepts.** `User.role` is global; `UserCourseAccess.role` is per course. `UserGameAccess`
-  has no role — game access is all-or-nothing.
+- **Two role concepts.** `User.role` is global; `UserCourseAccess.role` is per course (HOST /
+  PLAYER). As of T4, course-level HOST access is the only game-access model — the earlier
+  per-game `UserGameAccess` table (no role, all-or-nothing) was removed (migration 006).
 - **Same column name, opposite meaning.** `Question.answer_data` is the secret answer key
   (`answer_points`, `acceptedAnswers`, `editDistance`) and must never reach clients raw —
   `websocket/gateway.py` derives client-safe facts from it. `SessionScore.answer_data` is the
@@ -85,5 +87,3 @@ The persistence layer under everything else. All seven `services/` files import 
   on ORM inserts, not raw SQL; the DB's own default for `points_value` is 1000, not the ORM's 1.0
   (see `migrations/CLAUDE.md`).
 - **New model files** must be imported in `__init__.py` or Alembic autogenerate will not see them.
-- `game.py` has a wrong `TYPE_CHECKING` import: `from .user import User, UserGameAccess`, but
-  `UserGameAccess` is defined in `game.py`. No runtime effect; a type checker would flag it.

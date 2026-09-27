@@ -41,6 +41,10 @@ echo "→ Creating virtual environment (.venv) with $PYTHON_BIN ($("$PYTHON_BIN"
 
 echo "→ Installing dependencies …"
 .venv/bin/pip install --quiet --upgrade pip
+# cryptography>=49 dropped prebuilt wheels for Intel macOS (x86_64), forcing a
+# Rust/OpenSSL source build that most dev machines can't do out of the box.
+# Pin to the last version with a universal2 wheel before resolving the rest.
+.venv/bin/pip install --quiet "cryptography<49"
 .venv/bin/pip install --quiet -r backend/requirements.txt
 .venv/bin/pip install --quiet -r tests/integration/requirements.txt
 

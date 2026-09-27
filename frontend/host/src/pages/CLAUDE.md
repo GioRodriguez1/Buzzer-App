@@ -2,16 +2,19 @@
 
 ## Purpose
 
-Route-level screens for the Host app (the large-screen display). Two top-level pages handle sign-in
-and room creation; the `game/` subdirectory holds the screens shown while a game room is running.
-Routes are wired up in `../App.tsx`.
+Route-level screens for the Host app (the large-screen display). Sign-in, room creation and, as of
+T4, game/question/roster management all sit at the top level; the `game/` subdirectory holds the
+screens shown while a game room is running. Routes are wired up in `../App.tsx`.
 
 ## Contents
 
 | File | What it does |
 |---|---|
 | `LoginPage.tsx` | Host sign-in at `/login`. Primary option is a link to `/api/auth/oauth2-callback?redirect_to=/host/login` ("Sign in with UW NetID"); secondary is a username/password form that POSTs `/auth/login` via `api`. On success stores `access_token` in `localStorage['token']` and navigates to `/home`. Also handles the return from OAuth2 (`?from=oauth2`): reads `oauth2_data` from the URL hash, and POSTs the `temp_token` to `/api/auth/exchange-temp` (raw `fetch`, not `api`) to get the access token. |
-| `HomePage.tsx` | `/home`. On mount loads `/game/my-courses`, `/game/my-games`, `/game/my-active-sessions`. Lets the host pick a course and quiz and POST `/game/rooms`, then navigates to `/game/<room_code>/lobby`. Lists active sessions with **Rejoin** (navigates to that room's lobby) and **Delete** (two-step confirm, then `DELETE /game/sessions/<id>`). **Sign Out** removes `localStorage['token']` and goes to `/login`. Auto-selects the course/quiz if only one exists. |
+| `HomePage.tsx` | `/home`. A nav row (Play / Manage Games / Roster, T4) links here, to `/games`, and to the host's own course's roster. On mount loads `/game/my-courses`, `/game/games` (T4; was `/game/my-games`) and `/game/my-sessions` (T4; was `/game/my-active-sessions` — now every status, with `ABANDONED` filtered out client-side). Lets the host pick a course and quiz and POST `/game/rooms`, then navigates to `/game/<room_code>/lobby`. Lists sessions with a per-status action set (T4): **Rejoin** + **Delete** (two-step confirm) for `LOBBY`/`IN_PROGRESS`; **Download Summary** (`GET .../sessions/<id>/report`), **Download Scores** (`GET .../export`) and **Delete** for `COMPLETED` (no Rejoin). **Sign Out** removes `localStorage['token']` and goes to `/login`. Auto-selects the course/quiz if only one exists. |
+| `GamesPage.tsx` (T4) | `/games`. A copy of Admin's `GamesPage.tsx`, repointed at `/game/games*`. Lists games (`GET /game/games` — shared visibility: every game in every course the host HOSTs, not just games they created). Create/edit forms include a required course `<select>` sourced from `/game/my-courses`. "Import JSON" opens a course-select panel before the file picker, then `api.postForm`s to `/game/games/import` with `course_id` in the `FormData`. Each row: Edit, Questions (`/games/<id>/questions`), Delete. |
+| `QuestionEditorPage.tsx` (T4) | `/games/:gameId/questions`. A copy of Admin's `QuestionEditorPage.tsx` (same six question types and image-upload UI), repointed at `/game/games/<id>/questions*` and `/game/games/<id>/export`. Only the API path prefix differs from Admin's copy. |
+| `RosterPage.tsx` (T4) | `/courses/:courseId/roster`. A copy of Admin's `RosterPage.tsx` (same client-side CSV column-mapping wizard and inline edit), repointed at `/game/courses/<id>/roster*`. One real change beyond path repointing: the "Back to Courses" button (Admin's version, targeting `/courses`) became "Back to Home" (`/home`) — Host has no course-list page, since Roster is reached from `HomePage`'s nav row rather than a drill-down. |
 | `game/` | The in-game screens; see below. |
 
 ### game/
@@ -26,9 +29,12 @@ Routes are wired up in `../App.tsx`.
 
 ## How it fits in
 
-- `../App.tsx` maps routes to these files. `/home` and `/game/:code` are wrapped in `RequireAuth`, which only checks that `localStorage['token']` exists (it does not validate it). Unknown paths redirect to `/login`.
-- Route structure: `/game/:code` renders `GameLayout`, whose `<Outlet />` shows one of `lobby | question | results | gameover`.
-- All four child pages get their data and actions only from `useGame()`; none of them opens a socket.
+- `../App.tsx` maps routes to these files. `/home`, `/games`, `/games/:gameId/questions`,
+  `/courses/:courseId/roster` (all T4) and `/game/:code` are wrapped in `RequireAuth`, which only
+  checks that `localStorage['token']` exists (it does not validate it). Unknown paths redirect to
+  `/login`.
+- Route structure: `/game/:code` renders `GameLayout`, whose `<Outlet />` shows one of `lobby | question | results | gameover`. The three T4 pages are plain routes, not nested under a shell.
+- All four in-game child pages get their data and actions only from `useGame()`; none of them opens a socket.
 - Pages import UI primitives from `../components/ui/` (`button`, `card`, `input`, `TimerBar`), the HTTP client from `../lib/api`, and event payload types from `../types/game`.
 
 ## Gotchas

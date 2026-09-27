@@ -3,9 +3,10 @@
 ## Purpose
 
 Source root of the **Admin app**: a sidebar-based management console for the people who run
-Buzzer. From it an admin manages courses and their rosters, users (with per-user course and game
-access) and guest accounts, games and their questions, and past game sessions (with report and
-CSV exports). It is one of three separate frontends (`host`, `player`, `admin`) under `frontend/`,
+Buzzer. From it an admin manages courses and their rosters, users (with per-user course access —
+the per-user *game* access grant panel was removed in T4; course-level HOST access is now the only
+access model) and guest accounts, games and their questions, and past game sessions (with report
+and CSV exports). It is one of three separate frontends (`host`, `player`, `admin`) under `frontend/`,
 each with its own `src/`, `package.json` and Vite config. Unlike the other two, it is ordinary
 request/response CRUD: no socket.io, no live game state.
 
@@ -16,7 +17,7 @@ Files directly in this directory:
 | File | What it does |
 |---|---|
 | `main.tsx` | Entry point (loaded by `../index.html`). Renders `<App />` inside `<StrictMode>` into `#root` and imports `index.css`. Byte-identical to the host's and player's `main.tsx`. |
-| `App.tsx` | Router **and** app shell. `BrowserRouter` with `basename={import.meta.env.BASE_URL}`. Defines two components inline: `RequireAdmin` (redirects to `/login` if `localStorage['token']` is missing, otherwise renders `<Outlet />`) and `AdminLayout` (left sidebar titled "Buzzer Admin" with `NavLink`s to Courses, Users, Games, Guests and Sessions, a Logout button that removes the token and navigates to `/login`, and a `<main>` area holding `<Outlet />`). Routes are listed below. |
+| `App.tsx` | Router **and** app shell. `BrowserRouter` with `basename={import.meta.env.BASE_URL}`. Defines two components inline: `RequireAdmin` (redirects to `/login` if `localStorage['token']` is missing, otherwise renders `<Outlet />`) and `AdminLayout` (left sidebar titled "Buzzer Admin" with `NavLink`s ordered, as of T4, Users, Courses, a visual break, then Games, Sessions, Guests — foregrounding the two admin-only tasks; a Logout button that removes the token and navigates to `/login`, and a `<main>` area holding `<Outlet />`). Routes are listed below. |
 | `index.css` | The three Tailwind directives, `box-sizing: border-box`, and a dark page background (`#0f172a`) with light text on `body`. Same rules as the host's (only the brace formatting differs). |
 
 Routes in `App.tsx`:
@@ -53,7 +54,7 @@ There is **no `types/` directory** in the admin app. Response and form types (`C
 - **Backend links:** all HTTP goes through `lib/api` under `/api`, mostly `/admin/...` (courses, roster, users, games, questions, sessions, exports, reports). `LoginPage` uses `/auth/login`. `SessionsPage` deletes via `/game/sessions/<id>`, the same endpoint the Host app uses. No page in this app opens a socket, and none calls `fetch` directly.
 - **Dev/build config (outside `src/`, read from `../vite.config.ts`):** dev server on port 5175, proxying only `/api` to `http://localhost:8000` (no `/socket.io` proxy, unlike host and player). Production builds use `base: '/admin/'`, which is what `import.meta.env.BASE_URL` gives the router `basename`.
 - **`../index.html`** matches the host's except for the title (`Buzzer Admin`).
-- **Relationship to the other apps:** the Admin app configures data that the Host and Player apps consume (games and questions, course access, rosters); the frontends don't import from one another and share no code package. The `/game/...` endpoints Host uses (`my-courses`, `my-games`) presumably reflect the course and game access set on `UserDetailPage`; that link is my inference, not stated in the frontend code.
+- **Relationship to the other apps:** the Admin app configures data that the Host and Player apps consume (games and questions, course access, rosters); the frontends don't import from one another and share no code package. The `/game/...` endpoints Host uses (`my-courses`, and, as of T4, `games`/`my-sessions`/`courses/<id>/roster*`/`games/<id>/questions*`) reflect the course access `UserDetailPage` grants — `my-games`, which existed pre-T4 and read a separate per-game grant, was removed along with that grant panel; course-level HOST access is now the only access model, checked directly by the backend rather than inferred here.
 
 ## Gotchas
 
