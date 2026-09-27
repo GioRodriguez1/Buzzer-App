@@ -5,9 +5,14 @@
 `instructions.md` T6 requires each team member to commit **two** game JSON files under
 `sample_games/`:
 - one suitable for a classroom and one for a party;
-- each with every supported question type and both grading modes (`ACCURACY`, `COMPLETENESS`);
-- at least one using the team's T7 types (`click_region`, `numeric_estimate`);
-- each importing cleanly via the Admin UI or API.
+- **each game** with at least one question of every supported type (T6's table lists the
+  original four; the T7 row adds the new two for at least one game);
+- **each game** with questions using both grading modes (T6: "Each game includes questions using
+  both `ACCURACY` and `COMPLETENESS`"). This is a per-game requirement, not per-type: a game
+  needs both modes somewhere, not every type in both modes;
+- at least one game using the team's T7 types (`click_region`, `numeric_estimate`);
+- each importing cleanly via the Admin UI or API (the API import is what Validation step 2
+  exercises; the Admin UI uploads to the same endpoint).
 
 This spec covers team member **grodriguez34**'s two files.
 
@@ -122,7 +127,30 @@ scratchpad.
   - MS: `max(0, sum of selected) ≥ points_value`.
   - T7 types: within the full band → `points_value`, correct. Within the partial band →
     `points_value × partialCreditRatio`, not correct (the player sees "Close!"). Otherwise 0.
+  - T7 distances and bands (`score_by_distance`):
+    - `numeric_estimate`: distance is **absolute**, `abs(value − correctValue)`, never relative
+      or percentage.
+    - `click_region`: distance is Euclidean on normalized coordinates.
+    - Both bands are **inclusive** (`distance <= band`). Float rounding matters at the edge: a
+      guess of `26` for `26.2` gives a distance of `0.1999999999999993`, which is `<= 0.2`, so
+      it earns full credit.
   - `COMPLETENESS`: any non-empty answer → full `points_value`.
+- **Player result banner** (`frontend/player/src/pages/game/ResultsPage.tsx`, `outcome()`):
+  - "Answer recorded!" when the reveal type is `completeness`;
+  - otherwise "Correct!" when the server's `isCorrect` is true;
+  - otherwise "Close!" when `yourPoints > 0`;
+  - otherwise "Incorrect".
+
+  So a partial-band tap or guess shows "Close!". This was confirmed in source, because
+  `frontend/player/src/pages/CLAUDE.md` described the pre-T7 behavior ("Correct!" whenever
+  `yourPoints > 0`) until it was corrected alongside this spec revision.
+- **Prompt sanitizing on import** (`import_game`): each `prompt` goes through
+  `bleach.clean(prompt, tags=["b","i","br","u"], attributes={}, strip=True)` before storage.
+  Checked against the `.venv` bleach: apostrophes, double quotes, parentheses and em dashes pass
+  through unchanged, but `&`, `<` and `>` come back as `&amp;`, `&lt;` and `&gt;`. A prompt
+  containing any of those three characters would therefore fail the exact round-trip in step 2
+  and display escaped. **Prompts in these files must not contain `&`, `<` or `>`.** Validation
+  step 1 enforces this. `description`, `config` and `answer_data` are not sanitized.
 - **Player input facts:**
   - FIB honours `config.maxLength` (default 100).
   - `numeric_estimate` uses `<input type="number">` with no `step` attribute, submitted via
@@ -251,7 +279,7 @@ else is final content.
       "grading_type": "ACCURACY",
       "prompt": "CPU clock speed is measured in which unit?",
       "config": { "maxLength": 20 },
-      "answer_data": { "acceptedAnswers": ["hertz", "Hz", "gigahertz", "GHz"], "answerPoints": [1, 1, 1, 1], "editDistance": 1 },
+      "answer_data": { "acceptedAnswers": ["hertz", "Hz", "gigahertz", "GHz", "megahertz", "MHz"], "answerPoints": [1, 1, 1, 1, 1, 1], "editDistance": 1 },
       "time_limit_seconds": 20,
       "points_value": 1.0
     },
@@ -298,6 +326,9 @@ else is final content.
 ```
 
 ### File 2: `sample_games/grodriguez34_sports_challenge.json`
+
+`"<BASE64:halfcourt>"` is a placeholder the generator script replaces (see Images). Everything
+else is final content.
 
 ```json
 {
@@ -482,8 +513,20 @@ The generator is a Python script in the session scratchpad, not committed. It ru
 3. computes `target = {"x": round(TX / 600, 4), "y": round(TY / 600, 4)}` from the same `TX, TY`
    constants used to draw the target feature, and asserts it equals the value in this spec;
 4. base64-encodes the PNG bytes (`base64.b64encode(...).decode("ascii")`, no `data:` prefix);
-5. loads the spec's JSON (above), replaces `"<BASE64:…>"` with that string, and writes the file
-   with `json.dumps(bundle, indent=2, ensure_ascii=False)` plus a trailing newline.
+5. reads the file content **by parsing this spec file**, not from a copy pasted into the script.
+   This keeps the spec the single source of truth, so a later content fix here can't drift from
+   the committed JSON. The script:
+   - reads `docs/plans/t6-quiz-json-files-grodriguez34.md`;
+   - extracts every fenced block that opens with a line of exactly ` ```json `;
+   - asserts there are exactly **two** such blocks, the File 1 block first and the File 2 block
+     second (nothing else in this spec may use a ` ```json ` fence);
+   - `json.loads` each block;
+   - asserts the first block's `game.title == "Computer Hardware Fundamentals"` and the second's
+     `== "Sports Challenge"`;
+   - replaces the one `"<BASE64:motherboard>"` / `"<BASE64:halfcourt>"` string in each (asserting
+     it occurs exactly once);
+   - writes each file with `json.dumps(bundle, indent=2, ensure_ascii=False)` plus a trailing
+     newline.
 
 Coordinates below are pixels. Rectangles are `(x0, y0, x1, y1)`.
 
@@ -503,7 +546,7 @@ giving target (0.5, 0.3167).
 | I/O block | rect (40, 40, 150, 260); 4 port cutouts (55, 55+50k, 135, 85+50k), k=0..3 | (70, 70, 78); cutouts (30, 30, 35) |
 | CPU socket frame | rect (240, 130, 360, 250), a 120 px square centered on (300, 190) | `SOCKET_FRAME` (200, 200, 205) |
 | CPU socket pin field | rect (252, 142, 348, 238) | `SOCKET_FIELD` (225, 225, 230) |
-| CPU socket pins | 1×1 px dots at (256+8i, 146+8j) inside the pin field | `SOCKET_PIN` (150, 150, 155) |
+| CPU socket pins | 1×1 px dots at (256+8i, 146+8j) for **i, j ∈ 0..11 inclusive**: a 12×12 grid of 144 dots from (256, 146) to (344, 234) | `SOCKET_PIN` (150, 150, 155) |
 | Retention lever | line (368, 140)→(368, 250), width 4, plus line (352, 250)→(368, 250), width 4 | `SOCKET_FRAME` |
 | RAM slots ×4 | rects (x, 90, x+14, 330) for x ∈ {420, 445, 470, 495}; notch rect (x, 200, x+14, 206) in `PCB`; end clips (x, 90, x+14, 98) and (x, 322, x+14, 330) | slot (20, 20, 20); clips (240, 240, 240) |
 | 24-pin power header | rect (545, 110, 570, 300); holes 4×4 px at (549+10i, 114+10j), i∈{0,1}, j∈0..18 | (230, 230, 230); holes (40, 40, 40) |
@@ -554,7 +597,8 @@ with `../.venv/bin/python`. For each of the two files it asserts:
    - `QuestionCreate.model_validate(q)` succeeds with **no context** (the strict path, which
      proves no legacy `imageUrl` reliance);
    - `set(q) ⊆ {type, grading_type, prompt, config, answer_data, time_limit_seconds, points_value}`;
-   - no `config.options` item is a plain string.
+   - no `config.options` item is a plain string;
+   - `prompt` contains none of `&`, `<`, `>` (see "Prompt sanitizing on import").
 3. Coverage: exactly 12 questions; the `type` set equals all six types; 10 `ACCURACY` and 2
    `COMPLETENESS`.
 4. `points_value` follows the table in "`points_value` rule". Every `COMPLETENESS` question has
@@ -578,15 +622,31 @@ with `../.venv/bin/python`. For each of the two files it asserts:
 2. Log in as admin to get `$TOKEN` (README "Import a course roster" shows the call).
 3. `POST /api/admin/games/import` each file (`-F "file=@sample_games/<file>"`). Expect 201.
 4. `GET /api/admin/games/{id}/export` for each new game.
-5. Compare with parsed JSON, not text. For each question:
-   - drop the `prompt_image: null` key that export adds;
-   - compare numbers as floats;
-   - require everything else to be equal, including each `config.image.data` string.
+5. Compare with parsed JSON, not text. What `export_game` (`backend/app/routers/admin.py`) emits,
+   verified in source:
+   - top level: exactly `format`, `version`, `game`, `questions`;
+   - `game`: exactly `title`, `description`, `max_players`;
+   - each question: exactly `type, grading_type, prompt, prompt_image, config, answer_data,
+     time_limit_seconds, points_value`, ordered by `order_index`. Export has **no** `id` and
+     **no** `order_index`.
 
-   The game `title`, `description` and `max_players` must also match.
+   Compare as follows:
+   - the top-level envelope and `game` must equal the source file's;
+   - `len(exported["questions"]) == 12`, compared index by index, which also checks order;
+   - for each question, `set(exported_q) == set(source_q) | {"prompt_image"}` and
+     `exported_q["prompt_image"] is None`;
+   - after dropping `prompt_image`, every remaining key must equal the source's. Compare numbers
+     as floats, since MySQL JSON and `points_value` may turn `1` into `1.0`. Everything else is
+     an exact match, including each `prompt` (which only holds if the no-`&<>` rule held) and each
+     `config.image.data` string.
+
+   Any extra or missing key is a failure, not something to filter out. It means export changed
+   and this spec needs revisiting.
 
 **Step 3: manual, on a real phone.** Create a room that uses each game, with one host and at
-least one phone player. For each `click_region` question:
+least one phone player. "A tap" below means: tap the image to place the marker, then press
+Submit. The first tap only places the marker; tapping again moves it. For each `click_region`
+question:
 - the image renders on the phone, and "No image configured" does not appear;
 - a tap on the target shows "Correct!";
 - a tap just outside the full-credit radius shows "Close!", e.g.:
@@ -622,8 +682,18 @@ records the problem.
   (the target is re-derived automatically).
 - **Pixel assertions depend on draw order.** The free-throw line must be drawn after the lane
   fill and the FT circle, or the target pixel may not be white.
-- **Loose unit matching.** `"Hz"` with `editDistance: 1` also accepts `"MHz"` (and `"kHz"`),
-  which is acceptable because they're still units of clock speed. It also accepts nonsense like
-  `"Hx"`, an accepted looseness at this length.
+- **Loose unit matching.** Accepted answers are hertz, gigahertz and megahertz, each spelled out
+  and abbreviated. `megahertz`/`MHz` are listed explicitly rather than relying on edit distance:
+  `"megahertz"` is 2 edits from `"gigahertz"`, so without its own entry it would be rejected
+  while `"MHz"` got in by accident. With `editDistance: 1` and case-insensitive matching (checked
+  with the scorer's own `rapidfuzz` Levenshtein):
+  - `"kHz"` (1 from `hz`) is also accepted, which is fine because it's still a unit of frequency;
+  - `"herz"` and `"gigaherz"` (1 each) are accepted as typos;
+  - the nonsense `"Hx"` (1 from `hz`) is also accepted, an accepted looseness at this length.
+- **Strict GPU expansion (deliberate).** `"Graphics Processor Unit"` is 3 edits from
+  `"Graphics Processing Unit"`, past `editDistance: 2`, so it is **rejected on purpose**. The
+  question asks what the acronym stands for, and "Processing" is the answer being taught. Near
+  typos still pass: `"Graphic Processing Unit"` and `"Graphics Processing Units"` are 1 edit, and
+  `"Graphical Processing Unit"` is 2.
 - **Near-misses on the Intel year.** `fullCreditTolerance: 0` means only exactly 1971 is
   "Correct!". 1968–1974 earns half credit.
