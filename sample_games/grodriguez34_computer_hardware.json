@@ -1,0 +1,329 @@
+{
+  "format": "buzzer/game",
+  "version": 1,
+  "game": {
+    "title": "Computer Hardware Fundamentals",
+    "description": "An introductory classroom quiz on computer hardware: processors, memory, storage, and motherboard components. Includes a tap-the-component diagram question and a year-estimate question.",
+    "max_players": 150
+  },
+  "questions": [
+    {
+      "type": "multiple_choice",
+      "grading_type": "ACCURACY",
+      "prompt": "Which component fetches, decodes, and executes program instructions?",
+      "config": {
+        "options": [
+          {
+            "type": "text",
+            "value": "RAM"
+          },
+          {
+            "type": "text",
+            "value": "Power supply (PSU)"
+          },
+          {
+            "type": "text",
+            "value": "CPU"
+          },
+          {
+            "type": "text",
+            "value": "Hard disk drive"
+          }
+        ]
+      },
+      "answer_data": {
+        "answer_points": [
+          0,
+          0,
+          1,
+          0
+        ]
+      },
+      "time_limit_seconds": 20,
+      "points_value": 1.0
+    },
+    {
+      "type": "true_false",
+      "grading_type": "ACCURACY",
+      "prompt": "Data stored in RAM is lost when the computer loses power.",
+      "config": {},
+      "answer_data": {
+        "answer_points": {
+          "true": 1,
+          "false": 0
+        }
+      },
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "fill_in_the_blank",
+      "grading_type": "ACCURACY",
+      "prompt": "What does the acronym GPU stand for?",
+      "config": {
+        "maxLength": 40
+      },
+      "answer_data": {
+        "acceptedAnswers": [
+          "Graphics Processing Unit"
+        ],
+        "answerPoints": [
+          1
+        ],
+        "editDistance": 2
+      },
+      "time_limit_seconds": 25,
+      "points_value": 1.0
+    },
+    {
+      "type": "multiple_choice",
+      "grading_type": "ACCURACY",
+      "prompt": "Which of these has the lowest access latency?",
+      "config": {
+        "options": [
+          {
+            "type": "text",
+            "value": "L2 cache"
+          },
+          {
+            "type": "text",
+            "value": "CPU registers"
+          },
+          {
+            "type": "text",
+            "value": "NVMe SSD"
+          },
+          {
+            "type": "text",
+            "value": "Main memory (DRAM)"
+          }
+        ]
+      },
+      "answer_data": {
+        "answer_points": [
+          0,
+          1,
+          0,
+          0
+        ]
+      },
+      "time_limit_seconds": 20,
+      "points_value": 1.0
+    },
+    {
+      "type": "multi_select",
+      "grading_type": "ACCURACY",
+      "prompt": "Which of these are non-volatile storage (they keep their data without power)? Select all that apply.",
+      "config": {
+        "options": [
+          {
+            "type": "text",
+            "value": "DRAM main memory"
+          },
+          {
+            "type": "text",
+            "value": "Solid-state drive (SSD)"
+          },
+          {
+            "type": "text",
+            "value": "USB flash drive"
+          },
+          {
+            "type": "text",
+            "value": "CPU L1 cache"
+          },
+          {
+            "type": "text",
+            "value": "Hard disk drive (HDD)"
+          }
+        ]
+      },
+      "answer_data": {
+        "answer_points": [
+          -1,
+          1,
+          1,
+          -1,
+          1
+        ]
+      },
+      "time_limit_seconds": 25,
+      "points_value": 3.0
+    },
+    {
+      "type": "click_region",
+      "grading_type": "ACCURACY",
+      "prompt": "This is a simplified motherboard. Tap the CPU socket.",
+      "config": {
+        "image": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAlgAAAJYCAIAAAAxBA+LAAAKWUlEQVR42u3dIW9VZxzA4V+XGlLRmqbBoEh26BVo5LAIJDT9CHOYSTKJwe0jNAU5UVvUMj1xwyVhBlOBAdHUTiwZS5aR0jbtPfc8j1ru6F1zLssv//ec971rmzu7AcBUfecSACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEALD81i/zw1tPt11BAJbBp1cfTYQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQAIIQACKFLAIAQAoAQAoAQAoAQAoAQAoAQAoAQAsDKWr+p//D3bzdd/avy7t5nFwHARAgAQggAQggAQggAQggAQggAQggAQggAQggAQggAQgiAELoEAAghAAghAORrmJbSYjGf2gczDDN/OwFMhAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAghAAIoUsAgBACgBACgBACgBACgBACgBACgBACgBACgBACwIpZH8VvOQwzHxUAJkIAEEIAEEIAaDr3CAEu6Y+ffz3/H77//PGU38pECABCCABCCABCCABCCABCCABCCABCCADZUA8wHnfv3j3/H97Yn035rUyEACCEACCEACCEACCEAJCnRm/OYjGf2gczDJ7pAjARAoAQAoAQAoAQAkCOWANgJH7/6fAK3+3Biz0TIQAIIQAIIQDkHiEAY/Hw4cN//vn4+Pib/q2JEACEEACEEAByjxCA0fn6nb9rvi9oIgQAIQQAIQRACAFACAEgT40CQE6WAYAsjQKAEAJA7hECQE6WAQATISy113svXYTr8eTwmYtA7hECgBACgBACQO4RAkBOlgEAE+HVGoaZjwoAEyEAuEcIQE6WMRECgIkQaCmP9XHuDLlHCAAmQlhGt2/fdhG+7uTkxEXARAgAJkIAyMkyAGAihJV0dHT09z88evTI6/99HXKPEABMhADQqp4sI4RM2v+tBHodsjQKAEIIAEIIAEIIAHlqFLKPMPsIoVU6WWYcIVws5lP7GzMMM//bAGRpFABMhJB9hNlHCEIIQE6WydIoAAghAAghAOQeIWQfoX2EYCIEABMhADlZRggh+wjtI4QsjQKAEAJAlkYByMkyJkIAMBFC9gvaRwgmQgAQQgCwNEr2EXrdiihCCABN9GQZS6MA5B4hAAghAOQeIWQfodchJ8sAQJZGASBLo5B9hNlHCCZCABBCAMjSKADkZBkAMBFei2GY+ajIPkL7CMFECADuEQKQk2WEELKP0D5CyNIoAAghAAghAAghAORhGcg+wuwjJCfLmAgBQAgBIEujkH2B9hGCEAKQk2WyNAoAJkJgSjb2Z94KEyEAmAgh+wXtIwQTIQCYCAFo8ifLjCOEi8V8an9jhsF97+wjzD5CyNIoAJgIAS7p9GB+VVsRVv6thBAAcrIMAJgIIfsI7SOEPCwDAEIIAFkahewjzD5CEEIAaDVOlrE0CkDuEQKAEAJA7hFC9hF6HXKyDABkaRQAsjQK2UeYfYRgIgQAIQSALI0CQE6WAQATIWQfoX2EkHuEAGAiBIBGdrKMEJJ9hF63IkqWRgFACAFACAFACAEgT41C9hHaRwg5WQYATIQ3axhmPioALI1C9hFmHyEIIQA5WUYI4WJOTk5cBCAPywCAEAIghAAghACQp0YBICfLAECWRgFACAEg9wgBICfLAHzxeu+li0CWRgEgS6OwPJ4cPnMRbnbs8xFgIgQAEyFgwgYhBICcLAMAuUcIAEIIALlHCEBOlmlpTpYxEQKQpVEAyNLotXp377OrD4CJEACEEADy1CgAOVnGyTIAIIQAIIQAkHuEAORkGRMhAAghAAghAAghAAghAOSpUQBysoyJEACEEACEEAByjxCAnCxjIgQAIQQAIQQAIQQAIQSAPDUKQE6WMRECkKVRABBCAMg9QgDIyTIAkKVRABBCABBCABBCAMhTowCQk2UAIEujACCEAJB7hACQk2UAIEujAJClUQDowYs9EyEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEAXM66SwBMwfv378//h+8/fzzltzIRAoAQAoAQAoAQAoAQAoAQAoAQAoAQAsCqWNvc2b3wD2893XYFAVgGn159NBECgBACgBACgBACgBACgBACgBACgBACgBACgBACgBACIIQuAQBCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCABCCIAQAoAQAoAQAoAQAoAQAsA0rI/xlz49mPvkgG+1sT9zETARAoAQAoAQAoAQAiCEACCEACCEACCEACCEACCEACCEACCEACCEACCEAJCvYcp3qQBgIgQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQQAIQSAK7buEgDclL1bP4zx1z48e2MiBAAhBAAhBAAhBAAhBIA8NQrAuX348GGUv/e2iRAATIQAXNKdO3fG+Gv/dvaniRAATIQ35/Rg7pNjlWzsz1wEMBECgBACgBACQO4RAmQfYfYRmggBwEQIkH2E2UdoIgQAIQQAIQQAIQQAIQSAPDUKkH2E2UdoIgQAEyFA9hFmH+FKh9B31gCQpVEAEEIAEEIAEEIAyFOjANlHmH2EJkIAMBECZB9h9hGaCAFACAFACAFACAFACAEgT40CZB9h9hECgIkQgOwjzD5CAMjDMgAghAAghAAghACQp0YByD7Cyj5CADARApB9hCZCABBCABBCABBCABBCAMhTowBkH6GJEABMhABkH6GJEACEEACEEAByj/BSTg/mPjlWycb+zEUAIQSYnMOzNy5ClkYBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBQAgBoAl++4TvrAHARAgAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAQggAI/0aJoDrdOvtjxf7wbN7v3hPEyEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEACCEA/Nva5s7uhX946+m2KwjAMvj06qOJEACEEACEEACEEACEEACEEACEEACEEACEEACEEACEEAAhdAkAEEIAEEIAEEIAEEIAEEIAEEIAEEIAWFlrmzu7rgIAJkIAEEIAEEIAEEIAEEIAEEIAEEIAEEIAEEIAEEIAEEIAEEIAEEIAEEIAEEIAEEIAEEIAEEIAWHJ/AfdTn4HQ7YGBAAAAAElFTkSuQmCC",
+          "contentType": "image/png"
+        }
+      },
+      "answer_data": {
+        "target": {
+          "x": 0.5,
+          "y": 0.3167
+        },
+        "fullCreditRadius": 0.1,
+        "partialCreditRadius": 0.15,
+        "partialCreditRatio": 0.5
+      },
+      "time_limit_seconds": 30,
+      "points_value": 2.0
+    },
+    {
+      "type": "true_false",
+      "grading_type": "ACCURACY",
+      "prompt": "A solid-state drive (SSD) stores data on spinning magnetic platters.",
+      "config": {},
+      "answer_data": {
+        "answer_points": {
+          "true": 0,
+          "false": 1
+        }
+      },
+      "time_limit_seconds": 15,
+      "points_value": 1.0
+    },
+    {
+      "type": "numeric_estimate",
+      "grading_type": "ACCURACY",
+      "prompt": "In what year did Intel release the 4004, the first commercially available single-chip microprocessor?",
+      "config": {
+        "unit": ""
+      },
+      "answer_data": {
+        "correctValue": 1971,
+        "fullCreditTolerance": 0,
+        "partialCreditTolerance": 3,
+        "partialCreditRatio": 0.5
+      },
+      "time_limit_seconds": 20,
+      "points_value": 2.0
+    },
+    {
+      "type": "fill_in_the_blank",
+      "grading_type": "ACCURACY",
+      "prompt": "CPU clock speed is measured in which unit?",
+      "config": {
+        "maxLength": 20
+      },
+      "answer_data": {
+        "acceptedAnswers": [
+          "hertz",
+          "Hz",
+          "herz",
+          "kilohertz",
+          "kHz",
+          "megahertz",
+          "MHz",
+          "megaherz",
+          "mega hertz",
+          "gigahertz",
+          "GHz",
+          "gigaherz",
+          "giga hertz",
+          "cycles per second"
+        ],
+        "answerPoints": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "editDistance": 0
+      },
+      "time_limit_seconds": 20,
+      "points_value": 1.0
+    },
+    {
+      "type": "multiple_choice",
+      "grading_type": "ACCURACY",
+      "prompt": "Most modern NVMe SSDs plug into which motherboard slot?",
+      "config": {
+        "options": [
+          {
+            "type": "text",
+            "value": "VGA"
+          },
+          {
+            "type": "text",
+            "value": "IDE"
+          },
+          {
+            "type": "text",
+            "value": "PS/2"
+          },
+          {
+            "type": "text",
+            "value": "M.2"
+          }
+        ]
+      },
+      "answer_data": {
+        "answer_points": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      "time_limit_seconds": 20,
+      "points_value": 1.0
+    },
+    {
+      "type": "multi_select",
+      "grading_type": "COMPLETENESS",
+      "prompt": "Which of these have you personally done? Select all that apply.",
+      "config": {
+        "options": [
+          {
+            "type": "text",
+            "value": "Built a PC from parts"
+          },
+          {
+            "type": "text",
+            "value": "Added or upgraded RAM"
+          },
+          {
+            "type": "text",
+            "value": "Installed a storage drive"
+          },
+          {
+            "type": "text",
+            "value": "Installed a graphics card"
+          },
+          {
+            "type": "text",
+            "value": "None of these"
+          }
+        ]
+      },
+      "answer_data": {},
+      "time_limit_seconds": 25,
+      "points_value": 1.0
+    },
+    {
+      "type": "numeric_estimate",
+      "grading_type": "COMPLETENESS",
+      "prompt": "How many computing devices (laptops, phones, tablets, consoles, etc.) do you personally own?",
+      "config": {
+        "unit": "devices"
+      },
+      "answer_data": {},
+      "time_limit_seconds": 20,
+      "points_value": 1.0
+    }
+  ]
+}
