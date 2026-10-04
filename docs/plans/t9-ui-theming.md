@@ -8,7 +8,9 @@
 > **Status:** Goldfish test 1 run 2026-10-03; its findings (C1–C10 plus minors) are folded in; see
 > [Revision log](#revision-log-goldfish-test-1). Goldfish test 2 run 2026-10-04; it independently
 > recomputed all 180 contrast pairs (0 failures, every quoted minimum matched) and found G1–G8, now
-> folded in; see [Revision log (Goldfish test 2)](#revision-log-goldfish-test-2). All contrast
+> folded in; see [Revision log (Goldfish test 2)](#revision-log-goldfish-test-2). Goldfish test 3
+> run 2026-10-04; it found H1–H6 plus five minor gaps, now folded in; see
+> [Revision log (Goldfish test 3)](#revision-log-goldfish-test-3). All contrast
 > ratios in this document were recomputed with the WCAG 2.1 relative-luminance formula.
 >
 > Visual reference: [`docs/design-references/notion-design-spec.md`](../design-references/notion-design-spec.md)
@@ -49,7 +51,8 @@ hairlines and faint shadows, a single deep-indigo "night" band), with live gamep
    cue.
 5. **React components stay per app**, matching the repo's existing convention. Admin's and Host's
    shared primitives stay byte-identical. Each app gets a `ThemeToggle` plus retokened and new
-   primitives.
+   primitives. Button styling is exposed as a class helper, `buttonClasses({ variant, size })`, so
+   links that look like buttons stay `<a>` elements (§5).
 6. **Two guard scripts, both dependency-free Node (`.mjs`)** so they run identically on macOS
    (bash 3.2, BSD/ugrep `grep`), Linux and CI: one rejects raw palette utilities, colour literals,
    `dark:` variants and leftover focus rings; one computes WCAG contrast for every declared token
@@ -250,7 +253,13 @@ same theme again.
   then `applyTheme(t)`. **Only this function writes storage, and only the toggle calls it.**
 - `toggleTheme()`: `setTheme(getTheme() === 'dark' ? 'light' : 'dark')`, flipping the applied theme.
 - `subscribe(fn): () => void`: adds `fn`, returns its unsubscribe.
-- On module load, it registers two listeners:
+- **On module initialization, first:** if `document.documentElement.dataset.theme` is not
+  `'light'` or `'dark'` (missing or invalid, i.e. the bootstrap did not run or was edited), call
+  `applyTheme(resolveTheme())`. This does not write storage and does not set `chosenThisPage`. It
+  guarantees that `getTheme()`, the toggle icon and `aria-pressed` always describe what is actually
+  painted. (Without it, a dark-OS user with no bootstrap would see the light `:root` values while
+  the toggle showed `Sun`, and the first click would "switch" to light, which changes nothing.)
+- On module load, it then registers two listeners:
   - `matchMedia` change: `if (!hasStoredTheme() && !chosenThisPage) applyTheme(resolveTheme())`.
     The `chosenThisPage` check keeps a manual choice in force for the rest of the page's life
     even when storage is blocked and the write failed.
@@ -410,21 +419,46 @@ further action.
 whose name the §2 import path fixes. Host keeps its own `TimerBar`. After editing, `diff` host vs
 admin for these files must be empty.
 
-- **Button.**
+- **Button and `buttonClasses` (Decided).** `button.tsx` exports two things:
+  - `buttonClasses(opts?: { variant?: ButtonVariant; size?: ButtonSize }): string`, defaults
+    `variant: 'primary'`, `size: 'md'`. It returns `cn(BASE, VARIANTS[variant], SIZES[size])`, where
+    `BASE`, `VARIANTS` and `SIZES` are module-level constant objects whose values are complete,
+    literal class strings (H1 rule: never assemble a class name from pieces).
+  - `Button`, which renders `<button className={cn(buttonClasses({ variant, size }), className)} {...rest}>`.
+    `Button` has no styling of its own outside `buttonClasses`, so the two can never drift.
+  - `ButtonVariant` and `ButtonSize` are exported type aliases.
+  - Host and Admin `button.tsx` are byte-identical, including `buttonClasses`. Player has its own
+    copy with the same exports and Player values (below).
+  - `BASE` = `inline-flex items-center justify-center gap-2 rounded-md font-medium transition-colors disabled:bg-surface-sunken disabled:text-fg-disabled disabled:pointer-events-none aria-disabled:bg-surface-sunken aria-disabled:text-fg-disabled aria-disabled:pointer-events-none`.
+    The `aria-disabled:` copies exist because an `<a>` cannot be `:disabled` (Tailwind 3.4 has the
+    `aria-disabled:` variant built in). Disabled styling uses colour, not opacity.
   - Variants:
     - `primary`: `bg-primary text-on-primary hover:bg-primary-hover`
     - `secondary`: `bg-surface text-fg border border-border-strong hover:bg-surface-sunken`
     - `ghost`: `text-fg-secondary hover:bg-surface-sunken hover:text-fg`
     - `destructive`: `bg-danger-solid text-on-danger hover:opacity-90`
   - Rename the current `default` variant to `primary` and `outline` to `secondary`, and update the
-    call sites.
-  - Radius `rounded-md`.
+    call sites **in the same step** (§10 step 3).
+  - Radius `rounded-md` (in `BASE`).
   - Sizes: sm `h-8 px-3 text-sm`, md `h-10 px-4`, lg `h-12 px-6 text-lg`, **xl `h-14 px-8 text-xl`**
     (new; used on Host stage routes only, where every button must be `xl`, see §7. It exists in
     Admin too only because the files are byte-identical).
-  - `disabled:bg-surface-sunken disabled:text-fg-disabled disabled:pointer-events-none` (not opacity).
   - **Remove** every `focus:outline-none`, `focus:ring-*` and `ring-offset-*`; the global rule
     handles focus.
+- **Links that get button styling (Confirmed: these are the only `<a>` elements in the three
+  apps' `src/`).** Each stays an `<a>` with its existing `href` and handlers, and takes its classes
+  from `buttonClasses()`:
+  - Host `LoginPage.tsx:81`, "Sign in with UW NetID": `className={cn(buttonClasses({ variant: 'primary', size: 'lg' }), 'w-full')}`.
+    Today's `loading` branch (`bg-slate-700 … pointer-events-none`) becomes `aria-disabled="true"`
+    plus `tabIndex={-1}` while `loading` (both omitted otherwise), so the `aria-disabled:` classes
+    in `BASE` grey it out and it leaves the tab order.
+  - Player `NamePage.tsx:151`, "Sign in with UW NetID" (keeps its `onClick` that saves
+    `joinRoomCode`): `className={cn(buttonClasses({ variant: 'primary', size: 'lg' }), 'w-full')}`.
+  - Host HomePage nav `Link`s (Play, Manage Games) are **not** button-styled; they use the
+    Segmented helpers (below).
+  - Admin has no `<a>` elements. `NavLink`s in Admin `App.tsx` use the sidebar classes in §6.
+  - Any future link that must look like a button follows the same rule. Never wrap a navigation in
+    `<button onClick={() => location.href = …}>`.
 - **Card.**
   - `rounded-lg border border-border bg-surface`, no shadow by default (Notion level 0).
   - Prop `elevated` adds `shadow-1`. Destructure it so it is never spread onto the `<div>`.
@@ -440,12 +474,24 @@ admin for these files must be empty.
   - Select gets the same classes on a native `<select>`.
   - File inputs (wherever used) add
     `file:mr-3 file:rounded-sm file:border file:border-border-strong file:bg-surface-sunken file:text-fg file:px-3 file:h-8`.
-- **Badge.**
-  - `rounded-full`, plus a `size` prop: `sm` (default) `px-2 py-0.5 text-eyebrow`; `lg`
-    `px-3 py-1 text-xl font-semibold` (Host stage routes only, §7).
-  - Tones: `neutral` (`bg-surface-sunken text-fg-secondary`), `primary` (`bg-primary-subtle text-link`),
-    `success`, `danger` and `warning` (each `bg-<tone>-subtle text-<tone>-fg`). Every tone passes on
-    stage too, because the stage now defines its own `*-subtle` and `primary-subtle` (§4).
+- **Badge** (`badge.tsx`, Host and Admin only).
+  - Renders a `<span>`. Props: `tone?: 'neutral' | 'primary' | 'success' | 'danger' | 'warning'`
+    (**default `'neutral'`**), `size?: 'sm' | 'lg'` (**default `'sm'`**), `className`, and native
+    span props. Exports `Badge` and the `BadgeTone` type.
+  - `rounded-full`. Sizes: `sm` `px-2 py-0.5 text-eyebrow`; `lg` `px-3 py-1 text-xl font-semibold`
+    (Host stage routes only, §7).
+  - Tones (a constant object of literal class strings, per the H1 rule): `neutral`
+    (`bg-surface-sunken text-fg-secondary`), `primary` (`bg-primary-subtle text-link`), `success`
+    (`bg-success-subtle text-success-fg`), `danger` (`bg-danger-subtle text-danger-fg`), `warning`
+    (`bg-warning-subtle text-warning-fg`). Every tone passes on stage too, because the stage now
+    defines its own `*-subtle` and `primary-subtle` (§4).
+  - **Session-status → tone, used by both Admin `SessionsPage` and Host `HomePage`** ("My
+    Sessions"): `LOBBY` → `neutral`, `IN_PROGRESS` → `success`, `COMPLETED` → `primary`,
+    `ABANDONED` → `danger`. (Host filters `ABANDONED` out client-side, so it never renders there,
+    but the map stays total so the two copies read the same.) Each page keeps its own copy of the
+    map, typed `Record<SessionStatus, BadgeTone>` (declare
+    `type SessionStatus = 'LOBBY' | 'IN_PROGRESS' | 'COMPLETED' | 'ABANDONED'` locally if the page
+    has no such type yet).
 - **Segmented** (two-or-more-option toggle used by the T8 Text/Image switch, the Sessions
   tabs/format buttons, the UserDetailPage toggles, the Player NamePage mode toggle and the Host
   HomePage nav pills).
@@ -462,9 +508,15 @@ admin for these files must be empty.
     - a `<button type="button">` that switches state (Text/Image, Sessions filter and format,
       HOST/PLAYER, NamePage mode): `aria-pressed="true"` on the active option and `"false"` on the
       others;
-    - a navigation link (Host HomePage pills: Play / Manage Games / Roster): **no** `aria-pressed`.
-      The active link gets `aria-current="page"`, which `NavLink` sets automatically. If a plain
-      `Link` is used, set it by hand.
+    - a navigation link (Host HomePage pills): **no** `aria-pressed`. The active link gets
+      `aria-current="page"`, which `NavLink` sets automatically. If a plain `Link` is used, set it by
+      hand. **Confirmed** current markup (`HomePage.tsx:96–117`): Play and Manage Games are plain
+      `Link`s; on `/home`, Play is always the active one, so it gets `aria-current="page"` by hand
+      and `segmentedOption(true)`, Manage Games gets `segmentedOption(false)`. Roster is a
+      `<button>` that calls `navigate(...)` and is `disabled` until a course is chosen. It keeps
+      being a `<button>` (it is disabled-capable and never the current page), takes
+      `segmentedOption(false)` plus `disabled:text-fg-disabled disabled:pointer-events-none`
+      (replacing `disabled:opacity-50`), and gets neither `aria-pressed` nor `aria-current`.
   - Host and Admin `segmented.ts` are byte-identical. Player has its own copy (below).
 - **ThemeToggle.**
   - A `<button type="button">` that calls `toggleTheme()` on click and reads its state with
@@ -474,13 +526,27 @@ admin for these files must be empty.
     `aria-label="Dark theme"` and `aria-pressed={isDark}`. A screen reader then says "Dark theme,
     toggle button, pressed / not pressed". (A changing label combined with `aria-pressed` would say
     "Switch to light theme, pressed", which contradicts itself.) No `title` attribute.
-  - Visible icon (`aria-hidden="true"`): lucide `Moon` while light, `Sun` while dark.
-  - `h-10 w-10 rounded-md` in host/admin, `h-12 w-12 rounded-full` in player.
-  - Uses the ghost styling.
+  - Visible icon (`aria-hidden="true"`, lucide `size={20}`): `Moon` while light, `Sun` while dark.
+  - **Composition (Decided):** a raw `<button>`, not `<Button>`, styled only through the helper:
+    - Host/Admin: `className={cn(buttonClasses({ variant: 'ghost', size: 'md' }), 'h-10 w-10 p-0')}`.
+      `md` already gives `h-10` and `BASE` gives `rounded-md`; `w-10` makes it square, and `p-0`
+      removes `md`'s `px-4` (tailwind-merge drops `px-4` because a later `p-*` overrides it), so the
+      20px icon is centred by `BASE`'s `inline-flex items-center justify-center`.
+    - Player: `className={cn(buttonClasses({ variant: 'ghost', size: 'md' }), 'w-12 p-0')}`.
+      Player `md` already gives `h-12` and Player `BASE` gives `rounded-full`; `w-12` makes it a
+      48px circle, and `p-0` removes `md`'s `px-5`.
+    - No other classes. The ghost variant's `text-fg-secondary` and `hover:bg-surface-sunken` pick up
+      stage values automatically when the toggle sits inside the stage wrapper.
+  - Host/Admin `ThemeToggle.tsx` imports `buttonClasses` from `./button` and `cn` from
+    `../../lib/utils`, and is byte-identical between the two apps.
 
 **Player** (its own restyled copies of `button.tsx`, `card.tsx`, `input.tsx`, `TimerBar.tsx`, plus
 new `segmented.ts` and `ThemeToggle.tsx`; Player has no `select`, `textarea` or `badge`):
 - Button:
+  - Same structure as Host/Admin: exports `buttonClasses`, `Button`, `ButtonVariant`, `ButtonSize`,
+    with `Button` consuming `buttonClasses()`. Player `BASE` is the Host/Admin `BASE` with
+    `rounded-full` instead of `rounded-md`, plus `motion-safe:active:scale-95 transition-transform`
+    (below).
   - Same four variants and the same `default`→`primary` / `outline`→`secondary` rename, but radius
     `rounded-full` (pill).
   - Sizes: md `h-12 px-5 text-base` (default), lg `h-14 px-6 text-lg`. **`sm` is removed from the
@@ -521,6 +587,17 @@ new `segmented.ts` and `ThemeToggle.tsx`; Player has no `select`, `textarea` or 
   `ctx.fillStyle = getComputedStyle(markerEl).backgroundColor`, where `markerEl` is a hidden element
   with `bg-danger-solid` *inside the same surface*, so stage values apply. Never write a literal or an
   `rgb(` template. The guard has no canvas exemption.
+
+**Static class names (rule, all apps).** Tailwind only generates a class it finds written out in
+full in a scanned file. A class built at runtime, such as `` `bg-tile-${n}` `` or
+`'text-' + tone + '-fg'`, generates no CSS, and neither `npm run build` nor `check:ui` notices: the
+element just renders transparent or in the inherited colour. Therefore:
+- **Never construct a Tailwind class name from pieces.** Select among complete literal strings
+  instead: a constant array (indexed), a constant object (keyed), or a ternary between two literals.
+- This applies to tiles (§8), Badge tones (§5), heatmap tiers (§7), Button variants/sizes (§5), the
+  TimerBar fill (§5) and any status-to-colour map.
+- Verification includes a grep for template literals and concatenations that contain a token
+  prefix (see Verification).
 
 **Every `<button>`, `<select>`, `<textarea>` hand-rolled in a page** with copied class strings
 (GamesPage ×5, RosterPage mapping select, QuestionEditorPage selects/textarea, UserDetailPage
@@ -637,6 +714,11 @@ select/checkboxes, HomePage selects) is replaced with the primitive. Checkboxes 
   - Title `text-heading-1`; join instructions `text-title text-fg-secondary`; player count `text-heading-3`.
   - The auto-advance switch: on `bg-primary` (the white pill on stage), off `bg-surface-sunken`,
     knob `bg-on-primary`/`bg-fg`. Add `role="switch" aria-checked`.
+    - **Track border, both states:** `border-2 border-border-strong`. Without it the off track
+      (`surface-sunken` `#1a276b` / `#0f1436`) is about 1.2:1 against the stage canvas, so the
+      control's outline disappears and only the knob shows. `border-strong` is 4.12 / 4.80 against
+      the stage canvas (§4), which passes WCAG 1.4.11's 3:1. The knob's travel distance must be
+      reduced by the 2px border on each side so it still sits inside the track.
 - **Question page:**
   - Prompt uses `text-stage-question text-fg`.
   - Meta line goes `text-sm` → `text-xl text-fg-muted`; separator dots `text-fg-muted`, not slate-600.
@@ -648,21 +730,72 @@ select/checkboxes, HomePage selects) is replaced with the primitive. Checkboxes 
   - Heading `text-heading-1`, prompt `text-heading-3 text-fg-secondary`.
   - Bar label and option content `text-xl`; remove the `max-w-[8rem]` truncation (allow wrapping
     up to ~24rem).
-  - Bar fills: correct `bg-success-solid` with count `text-on-success`; incorrect
-    `bg-surface-sunken` with count `text-fg`; participation `bg-primary` with count `text-on-primary`.
+  - **Answer bars (`AnswerBarChart`): count placement (Decided).** **Confirmed** today
+    (`ResultsPage.tsx:159–174`): the count sits *inside* the fill (`justify-end pr-3`), and the fill
+    has a minimum width of 4% when the count is above 0. At 4% of the track, a two-digit `text-xl`
+    count plus `pr-3` is wider than the fill, so it spills onto the track. On stage,
+    `text-on-primary` is `#213183`, the stage canvas colour, so a spilled participation count would
+    be invisible (about 1:1). Therefore:
+    - **The fill never contains text.** Remove the count `<span>` from inside the fill.
+    - Each row ends with a fixed count column after the track:
+      `w-16 shrink-0 text-right text-xl font-bold tabular-nums`, coloured `text-fg` when the count is
+      above 0 and `text-fg-muted` when it is 0. It replaces today's separate `0` span, so every row
+      shows its count in the same place. `text-on-primary` / `text-on-success` are not used in bars
+      at all.
+    - Track `bg-surface-sunken rounded-full h-10 overflow-hidden` (unchanged shape).
+    - Fills: correct `bg-success-solid`, incorrect `bg-border-strong`, participation `bg-primary`
+      (the white pill on stage). Incorrect is `border-strong`, not `surface-sunken`, because a
+      `surface-sunken` fill on a `surface-sunken` track would be invisible. Stage `border-strong`
+      is `#8e98d0` / `#7d86c2` against a `#1a276b` / `#0f1436` track.
   - The `✓ Correct` label stays as text (`text-success-fg`).
-  - "No answers"/"0" `text-fg-muted`.
-  - Word cloud: correct words `text-success-fg underline decoration-2`, others `text-fg-secondary`.
+  - "No answers" `text-fg-muted`.
+  - **Word cloud (no new exception; minimum 20px).** **Confirmed** (`ResultsPage.tsx:73–80`): word
+    sizes come from `sizeClass(count)`, a set of literal classes whose smallest step is already
+    `text-xl` (20px). Keep it that way: `sizeClass` must never return a size below `text-xl`. If it is
+    ever changed to compute a numeric size, clamp it with `Math.max(20, computedPx)`. The other text
+    in `WordCloud` follows the stage rule too: the "Correct answer" line, the `(±n)` edit-distance
+    note (class change only, keep the text byte-for-byte), "No answers submitted" and "N / M
+    answered" all become `text-xl` (they are `text-base` / `text-sm` today). Correct words
+    `text-success-fg underline decoration-2`, others `text-fg-secondary`. The cloud's panel
+    `bg-surface rounded-xl`.
   - Numeric histogram: correct bucket `bg-success-solid`, others `bg-primary`.
-  - **Heatmap** (`ResultsPage.tsx` ~321–363): dot colours `success-solid` / `warning-solid` /
-    `primary` / `danger-solid`, keeping the inline opacity. Add a **text legend** under the image
-    listing each tier with its colour swatch and count ("Full credit 12 · Partial 5 · Miss 3", or
-    "Taps N" for participation). Base image `border border-border`.
+  - **Heatmap** (`ResultsPage.tsx` ~321–363):
+    - Tier → fill, as one constant object of literal strings (§5 static class rule):
+      `full` → `bg-success-solid`, `partial` → `bg-warning-solid`, `any` (completeness tap) →
+      `bg-primary`, `miss` → `bg-danger-solid`.
+    - **Contrasting ring on every dot (Decided).** On stage, `primary` is white and `warning-solid`
+      is gold, so those dots vanish over light parts of an image, and red dots are hard to see over
+      dark parts. Each dot becomes two elements:
+      - outer: today's absolutely positioned `div` (position, size and `translate` unchanged),
+        `rounded-full ring-2 ring-canvas outline outline-1 outline-offset-2 outline-fg`, with **no
+        opacity**, so the dark `canvas` ring and the light `fg` hairline outside it stay at full
+        strength and at least one of them contrasts with any image pixel;
+      - inner: `absolute inset-0 rounded-full` plus the tier fill, carrying the existing inline
+        `opacity: Math.max(0.25, count / maxCount)`.
+      (Putting the ring on the element that has the opacity would fade the ring to 25% too.)
+      `outline-1` / `outline-offset-2` do not match the `focus-ring` guard rule, which bans only
+      `outline-none` / `outline-0`. Dots are not focusable, so the global focus rule never applies to
+      them.
+    - Add a **text legend** under the image listing each tier with a swatch and count ("Full credit
+      12 · Partial 5 · Miss 3", or "Taps N" for participation), `text-xl`. Each swatch is a small
+      dot with the same ring/outline and fill classes as the heatmap dots, at full opacity.
+    - Base image `border border-border`.
 - **Game over:**
   - Title `text-display-2`, stats `text-heading-3`, histogram bars `bg-primary` on `bg-surface-sunken`.
-  - T/F bars: true-correct `bg-success-solid`, wrong `bg-surface-sunken` (not red-700), with the ✓
-    label kept.
-  - click_region tiers as in the heatmap; grading badge as a `Badge size="lg"`.
+  - `AnswerBar` (**Confirmed** `GameOverPage.tsx:65–87`): its count already sits in its own column
+    outside the fill, so only colours change: track `bg-surface-sunken`, count `text-xl text-fg`
+    (`text-success-fg` for the correct row, as today's green), fill as passed by the caller.
+  - T/F bars: true-correct `bg-success-solid`, wrong `bg-border-strong` (not red-700, and not
+    `surface-sunken`, for the same track-visibility reason as above), with the ✓ label kept.
+  - **click_region tiers (Confirmed: GameOver draws no dots).** `GameOverPage.tsx:232–262` sums
+    taps per tier (ACCURACY only) and renders one `AnswerBar` per tier, with no image and no dots,
+    so there is nothing to ring. Its `rows[].colorClass` values use the same tier → fill mapping as
+    the Results heatmap (`full` → `bg-success-solid`, `partial` → `bg-warning-solid`, `miss` →
+    `bg-danger-solid`; today `miss` is `bg-slate-600`, and it changes to match Results), so a tier
+    has the same colour on both screens. The tier label above each bar becomes `text-xl
+    text-fg-muted` (`text-success-fg` for Full credit). If a later change adds dots to GameOver, they must use the two-element ring structure
+    above.
+  - Grading badge as a `Badge size="lg"`.
 
 ### 8. Player
 
@@ -670,7 +803,13 @@ select/checkboxes, HomePage selects) is replaced with the primitive. Checkboxes 
 - Centred `max-w-sm` Card.
 - Room-code input `text-heading-2 font-mono tracking-widest`.
 - NamePage mode toggle → Segmented with `h-12` options.
-- Text-only links become ghost Buttons `h-12` (fixes the ~20px and ~36px tap targets).
+- **Text-only buttons become ghost Buttons** (fixes the ~20px and ~36px tap targets). **Confirmed**
+  sites, all raw `<button>` elements in `NamePage.tsx`: "Use local account instead" (`:161`), "← Back
+  to NetID sign in" (`:200`) and "← Different room code" (`:210`). Each becomes
+  `<Button variant="ghost" className="w-full">` (Player `md` = `h-12`), keeping its `onClick` and
+  label text. They are buttons, not links, so they use `Button`, not `buttonClasses` on an `<a>`.
+- "Sign in with UW NetID" (`NamePage.tsx:151`) is a real `<a>` and stays one, styled with
+  `buttonClasses` (§5).
 - Errors in a `danger-subtle` block.
 
 **Stage routes: stage wrapper in every render branch.** **Confirmed** current shape: Player
@@ -718,19 +857,50 @@ on stage must therefore be a DOM descendant of the `data-surface="stage"` div.
 - Prompt image `rounded-lg border border-border max-h-56`.
 
 **Answer tiles (MC, T/F):**
-- `rounded-2xl bg-tile-N text-on-tile-N` with a `border-t-2 border-tile-edge/30 shadow-1` raised
-  edge, `min-h-16`, `font-semibold text-lg`, and `touch-action: manipulation`.
-- MC uses `tile-(i % 8 + 1)` and shows a shape glyph **and** letter:
+- Shared tile classes (one literal constant, `TILE_BASE`):
+  `rounded-2xl border-t-2 border-tile-edge/30 shadow-1 min-h-16 font-semibold text-lg`, plus
+  `touch-action: manipulation` (from the global rule, §8 Global).
+- **Fixed tile mappings (Decided; H1).** **Confirmed** today: `QuestionPage.tsx:32` has a literal
+  `OPTION_COLORS` array of palette strings, indexed `OPTION_COLORS[i % OPTION_COLORS.length]`
+  (`:198`). Replace it with these two module-level constants in `QuestionPage.tsx`, written exactly
+  like this (every class spelled out in full, so Tailwind finds all 16):
 
-  | i % 4 | Glyph |
-  |---|---|
-  | 0 | ▲ |
-  | 1 | ◆ |
-  | 2 | ● |
-  | 3 | ■ |
+  ```ts
+  const TILE_CLASSES = [
+    'bg-tile-1 text-on-tile-1',
+    'bg-tile-2 text-on-tile-2',
+    'bg-tile-3 text-on-tile-3',
+    'bg-tile-4 text-on-tile-4',
+    'bg-tile-5 text-on-tile-5',
+    'bg-tile-6 text-on-tile-6',
+    'bg-tile-7 text-on-tile-7',
+    'bg-tile-8 text-on-tile-8',
+  ] as const;
+  const TILE_GLYPHS = ['▲', '◆', '●', '■'] as const;
+  ```
 
-- T/F: True uses `tile-4` (green) with ✓ "True"; False uses `tile-1` (red) with ✗ "False". Each is
-  `min-h-24 text-heading-2`.
+  - MC option `i`: `cn(TILE_BASE, TILE_CLASSES[i % 8], disabledClasses)` and glyph
+    `TILE_GLYPHS[i % 4]`, shown before the letter. Index into the arrays only; never compute the
+    class text.
+
+    | i % 8 | Tile classes | i % 4 | Glyph |
+    |---|---|---|---|
+    | 0 | `bg-tile-1 text-on-tile-1` (red) | 0 | ▲ |
+    | 1 | `bg-tile-2 text-on-tile-2` (blue) | 1 | ◆ |
+    | 2 | `bg-tile-3 text-on-tile-3` (gold) | 2 | ● |
+    | 3 | `bg-tile-4 text-on-tile-4` (green) | 3 | ■ |
+    | 4 | `bg-tile-5 text-on-tile-5` (purple) | 0 | ▲ |
+    | 5 | `bg-tile-6 text-on-tile-6` (orange) | 1 | ◆ |
+    | 6 | `bg-tile-7 text-on-tile-7` (pink) | 2 | ● |
+    | 7 | `bg-tile-8 text-on-tile-8` (teal) | 3 | ■ |
+
+    Options 0–3 (the common case) therefore get four different colours *and* four different
+    shapes. From option 4 on, shapes repeat but colours don't, and the letter is always unique.
+- T/F uses literal strings too, not the array: True `cn(TILE_BASE, 'bg-tile-4 text-on-tile-4 min-h-24 text-heading-2', disabledClasses)`
+  with ✓ "True"; False `cn(TILE_BASE, 'bg-tile-1 text-on-tile-1 min-h-24 text-heading-2', disabledClasses)`
+  with ✗ "False". `text-heading-2` overrides `TILE_BASE`'s `text-lg` through `cn` (§3a).
+- `disabledClasses` is the literal `'saturate-50 brightness-75 cursor-not-allowed'` when submitted
+  or locked, else `''` (see below).
 - **Glyph encoding (applies to every glyph T9 adds: ▲ ◆ ● ■ ✓ ✗ ○ and the like, in all apps):**
   write them as literal UTF-8 characters in the source, or as JS `\u` escapes inside a JS string
   (`{'▲'}`). Never use numeric HTML entities (`&#9650;`, `&#10003;`): `#9650` matches the
@@ -805,6 +975,19 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
   `:focus:not(:focus-visible)` already removes the outline for mouse clicks.
 - **Glyph entities:** the `hex` rule matches numeric HTML entities such as `&#9650;`. The fix is in
   the source (literal characters, §8), not an exemption in the guard.
+- **`dark-variant` false positives, and how to avoid them.** The rule matches the four characters
+  `dark:` after whitespace, a quote, a backtick, `{` or `:`, so it also flags plain TypeScript that
+  uses `dark` as an *unquoted* identifier followed by a colon: an object key (`{ dark: Sun }`), a
+  type member (`dark: boolean`), or a named argument in an object literal. `theme.ts` and
+  `ThemeToggle.tsx` are scanned, so this is the likely place to trip it. Write the code so it never
+  happens; there is no exemption mechanism:
+  - compare string values (`t === 'dark'`, `getTheme() === 'dark'`) and use the `'light' | 'dark'`
+    union type, which never puts a colon after `dark`;
+  - name booleans `isDark`, never `dark`;
+  - if a map keyed by theme is ever needed, quote its keys (`{ 'light': Moon, 'dark': Sun }`):
+    `'dark':` does not match, because the character after `dark` is a quote, not a colon.
+  The spec's own code (`theme.ts`, ThemeToggle) needs none of these; the note is for whoever
+  writes it.
 - **Output:** one line per hit, `path:line: [rule] matched-text`, then a summary. Exit 1 if there
   are any hits. Otherwise print `check:ui OK (<n> files)` and exit 0.
 - **Confirmed** baseline: today the only `hex`/`colour-fn` hits are the `body` rules in the three
@@ -882,17 +1065,35 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
    guard scripts (§9), so they are available from here on. Apps now look broken.
    Run `npm run check:contrast` now: it must already report 0 failures, because it only reads
    `tokens.css`.
-3. Primitives per app (§5).
-4. Migrate Admin (§6), then Host paper, then Host stage (§7), then Player (§8). After each app:
-   `npm run build` and `node scripts/check_ui_tokens.mjs <app>`.
-5. Guards fully green, contrast report committed (§9).
+   **Gate:** every app still type-checks. Run `npm --prefix frontend/<app> run build` for each of
+   `admin`, `host`, `player`; all three must be green (classes that generate no CSS are not type
+   errors).
+3. Primitives per app (§5), **together with the mechanical call-site migrations they force**, so
+   TypeScript is never left broken between steps:
+   - every `variant="default"` → `variant="primary"` and `variant="outline"` → `variant="secondary"`
+     in all three apps (a call site that omits `variant` needs no change; the default is now
+     `primary`);
+   - every Player `size="sm"` → `size="md"` (**Confirmed** today: none exist, but `tsc` will list
+     any that appear before implementation);
+   - nothing else at the call sites (styling, layout and new primitives like Badge/Segmented belong
+     to step 4).
+   `tsc -b` reports every leftover call site, because the old names are no longer in the unions.
+   **Gate:** `npm --prefix frontend/<app> run build` green for all three apps before step 4 starts.
+4. Migrate Admin (§6), then Host paper, then Host stage (§7), then Player (§8). After each app,
+   verify **that app only**: `npm --prefix frontend/<app> run build` and
+   `node scripts/check_ui_tokens.mjs <app>`. The per-app guard must be at 0 hits before moving to
+   the next app. Run the root `npm run build` (all three in sequence) once, after the third app
+   (Player) is migrated.
+5. Guards fully green (`npm run check:ui` without an argument, `npm run check:contrast`), contrast
+   report committed (§9).
 6. Manual verification (below), then after-screenshots.
 7. Context-hierarchy sync (per `.claude/rules/context-sync.md`; edit stale lines only):
    - `frontend/CLAUDE.md`: "share nothing" is no longer true (`shared/theme/`); the config table
      changes (preset, `fs.allow`, Inter); the emitted-config note.
    - each `src/CLAUDE.md`: `index.css`; theme bootstrap; Player viewport.
-   - each `components/CLAUDE.md`: new primitives, renamed Button variants, Button `xl` and Badge
-     `size`, `CardTitle`, the `segmented.ts` class helpers, ThemeToggle; Player Button lost `sm`.
+   - each `components/CLAUDE.md`: new primitives, renamed Button variants, `buttonClasses` (and the
+     rule that links stay `<a>`), Button `xl` and Badge `tone`/`size`, `CardTitle`, the
+     `segmented.ts` class helpers, ThemeToggle; Player Button lost `sm`.
    - each `src/CLAUDE.md`: `App.tsx`'s `PaperThemeToggle` (Host and Player).
    - each `lib/CLAUDE.md`: `cn` now uses `extendTailwindMerge` with the custom font sizes and
      shadows.
@@ -909,7 +1110,53 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
 - [ ] `diff` host vs admin for `button.tsx`, `card.tsx`, `input.tsx`, `select.tsx`, `textarea.tsx`,
       `badge.tsx`, `segmented.ts`, `ThemeToggle.tsx` and `src/lib/utils.ts` is empty.
 - [ ] `check:ui` self-test: temporarily add `outline-none`, `rounded-3xl` and `&#9650;` to any
-      scanned file; each is reported (`focus-ring`, `radius-removed`, `hex`). Revert.
+      scanned file; each is reported (`focus-ring`, `radius-removed`, `hex`). Also add
+      `const x = { dark: 1 };` (reported as `dark-variant`) and `const y = { 'dark': 1 };` (not
+      reported). Revert.
+- [ ] Build gates (§10): after step 2 and again after step 3, `npm --prefix frontend/<app> run build`
+      is green for all three apps; during step 4, each app's own build and
+      `node scripts/check_ui_tokens.mjs <app>` are green before the next app starts; the root
+      `npm run build` is run after Player and is green.
+- [ ] No dynamically built token classes: both commands (from the repo root, any shell) print
+      nothing. `git grep` uses git's own regex engine, so it behaves the same on macOS and Linux.
+      **Confirmed** both print nothing today, and both flag the sample lines
+      `` className={`bg-tile-${n}`} `` and `'text-' + tone`.
+
+      ```sh
+      git grep -nE '(bg|text|border|ring|outline|fill|stroke|accent|decoration|shadow|from|via|to)-[a-z0-9-]*\$\{' -- 'frontend/*/src'
+      git grep -nE "['\"](bg|text|border|ring|outline)-[a-z0-9-]*['\"] *\+" -- 'frontend/*/src'
+      ```
+- [ ] Answer tiles: a Player MC question with 8 options shows 8 different tile colours (DevTools:
+      no tile has a `transparent` computed `background-color`), glyphs ▲ ◆ ● ■ ▲ ◆ ● ■ in order, and
+      every label readable; True is green with ✓, False is red with ✗.
+- [ ] Button-styled links: in the accessibility tree, Host `LoginPage` and Player `NamePage` "Sign in
+      with UW NetID" are role **link**, look like the primary `lg` Button, and navigate as before
+      (Player still saves `joinRoomCode`). While Host `LoginPage` is `loading`, its link is greyed
+      (`aria-disabled`), unclickable and skipped by Tab.
+- [ ] Player `NamePage` "Use local account instead", "← Back to NetID sign in" and "← Different
+      room code" are ghost Buttons at least 48px tall.
+- [ ] Badge: `<Badge>` with no props renders as `neutral` / `sm`. Host HomePage "My Sessions" and
+      Admin `/sessions` show the same tone for the same status (LOBBY neutral, IN_PROGRESS success,
+      COMPLETED primary, ABANDONED danger on Admin).
+- [ ] ThemeToggle box: computed size 40×40 px in Host/Admin and 48×48 px (circle) in Player, with
+      0 horizontal padding and the icon centred, in both themes and on stage.
+- [ ] `theme.ts` init without bootstrap: temporarily remove the inline script from one app's
+      `index.html`, set the OS to dark, clear storage, reload: the page is dark, `<html>` has
+      `data-theme="dark"`, the toggle shows `Sun` with `aria-pressed="true"`, and the first click
+      turns the page light. Restore the script.
+- [ ] Host results answer bars: on a participation (COMPLETENESS) multiple-choice question where one
+      option has 1 answer out of 30, its count is readable in the count column, in both themes. No
+      bar fill contains text. Incorrect fills are visible against the track. Zero-count rows show
+      `0` in the same column.
+- [ ] Host results heatmap: with a click_region image that has both near-white and near-black areas,
+      dots of every tier (full, partial, miss; and `any` on a COMPLETENESS question) are visible over
+      both areas, in both themes. Faint (low-count) dots still show a full-strength ring. Legend
+      swatches match the dots. GameOver tier bars use the same three colours as the Results dots.
+- [ ] Host word cloud: a fill-in-the-blank result with one dominant answer and several single
+      answers. The smallest word, and all other text in the cloud, has a computed `font-size` of at
+      least 20px (covered by the stage typography check too).
+- [ ] Lobby auto-advance switch: the track border is visible against the stage in both states and
+      both themes, and the knob stays fully inside the border at both ends.
 - [ ] `cn` merge check: the rendered Player Submit button's `class` contains both `text-on-primary`
       and `text-heading-3`, and its label is visible on the white stage pill.
 - [ ] Preset defaults: an element with a bare `border` class shows the hairline `border` colour (not
@@ -1031,3 +1278,26 @@ minimum matched. It found the gaps below. Scope is unchanged.
 | G6 | Player Button dropped `sm` without saying what happens to existing call sites, or whether `active:scale-95` stays. | `sm` removed from the type, so `tsc -b` finds the call sites, which become `md`; exact md/lg classes; press feedback kept as `motion-safe:active:scale-95` (§5). |
 | G7 | Cross-reference "radius rules in §4" pointed at the token tables. Replacing `borderRadius` silently drops `rounded-3xl`. | Reference fixed to §5–§8; new `radius-removed` guard rule (§2, §9). |
 | G8 | `[data-surface="stage"]` heads two blocks in `tokens.css`, so a first/last-block parser is wrong. Numeric HTML entities for glyphs (`&#9650;`) trip the `hex` rule. | Contrast parser merges every matching block and fails on an empty scope (§9). Glyphs written as literal characters or JS `\u` escapes (§8, §9). |
+
+## Revision log (Goldfish test 3)
+
+Goldfish test 3 (fresh session, 2026-10-04) loaded only this spec and the frontend context
+hierarchy. It confirmed in `node_modules` that Tailwind is 3.4.19 and that its `theme()` function
+replaces `<alpha-value>` with 1 (so the preflight `borderColor.DEFAULT` from C9 is valid CSS), and
+that tailwind-merge's size pattern accepts `xs`…`2xl`. It found the gaps below. Resolving them
+added three source-confirmed facts, marked **Confirmed** where they appear: the only `<a>` elements
+in the apps, the word cloud's class-based sizing, and GameOver's tier bars. Scope is unchanged.
+
+| Finding | Problem | Resolution (section) |
+|---|---|---|
+| H1 | "MC uses `tile-(i % 8 + 1)`" invited runtime class names (`` `bg-tile-${n}` ``), which Tailwind never generates. Tiles would be transparent, and neither the build nor `check:ui` would notice. | General static-class rule (§5). Exact `TILE_CLASSES` (8 literal strings), `TILE_GLYPHS` and index table; T/F as literals (§8). Badge tones, heatmap tiers and Button variants are constant objects of literal strings (§5, §7). Two tested `git grep` checks plus a tile check (Verification). |
+| H2 | `Button` renders only `<button>`, but the spec asked for button-styled `<a>` OAuth links and called NamePage's text buttons "links". | `buttonClasses({ variant, size })` exported from `button.tsx` and used by `Button` (byte-identical Host/Admin, own Player copy); `aria-disabled:` styling for links. **Confirmed** the only `<a>` elements (Host `LoginPage.tsx:81`, Player `NamePage.tsx:151`) and the three NamePage text buttons, each with exact treatment (§5, §8). Host HomePage pills corrected: two `Link`s plus a disabled-capable Roster `<button>` (§5). Verification for link role, loading state and tap size. |
+| H3 | On stage, `primary` is white and `warning-solid` gold, so heatmap dots vanished over light image areas, and red over dark ones. | Two-element dots: an outer ring at full strength (`ring-2 ring-canvas` plus an `outline-fg` hairline) and an inner fill carrying the opacity; legend swatches match. GameOver **Confirmed** to have tier bars, not dots, and now uses the same tier colours (`miss` slate → `danger-solid`) (§7). Verification with a mixed-contrast image. |
+| H4 | The word cloud might go below the 20px stage rule. | No new exception. **Confirmed** `sizeClass` already bottoms out at `text-xl`; the spec now requires that floor (`Math.max(20, …)` if it ever becomes numeric), and the cloud's other small text becomes `text-xl` (§7). Verification item. |
+| H5 | The participation count used `text-on-primary` (= stage canvas colour) inside a fill only 4% wide at minimum, so it could spill onto the track and vanish. | **Confirmed** today's in-fill placement. Fills never contain text; every row has a fixed `text-fg` count column (`text-fg-muted` for 0). Also fixed while there: incorrect fills were `surface-sunken` on a `surface-sunken` track (invisible), now `border-strong`, including GameOver's T/F wrong bars (§7). Verification item. |
+| H6 | Renaming variants in step 3 left `tsc` red until all of step 4 finished, which contradicted "after each app: `npm run build`". | Step 3 includes the mechanical `default`/`outline`/`sm` call-site renames; build gates after steps 2 and 3; per-app `npm --prefix frontend/<app> run build` plus the per-app guard during step 4; root build after Player (§10). Verification item. |
+| Minor: Badge | Prop name, default tone and Host status map unstated. | `tone` (default `neutral`), `size` (default `sm`), `BadgeTone` export; one session-status → tone map shared by Admin `SessionsPage` and Host `HomePage` (§5). |
+| Minor: ThemeToggle | "Uses the ghost styling" didn't say how, or what happens to `md`'s horizontal padding. | Raw `<button>` with `cn(buttonClasses({ variant: 'ghost', size: 'md' }), 'h-10 w-10 p-0')` (Host/Admin) or `'w-12 p-0'` (Player); 20px icon (§5). Size check (Verification). |
+| Minor: `theme.ts` init | Without the bootstrap, `getTheme()` could report a theme that wasn't painted. | On module initialization, `applyTheme(resolveTheme())` if `data-theme` is missing or invalid, with no storage write (§2). Verification with the bootstrap removed. |
+| Minor: guard false positive | `dark-variant` matches unquoted `dark:` object keys and type members in scanned TS. | Documented avoidance: string comparisons, `isDark` naming, quoted keys; no exemption (§9). Added to the guard self-test (Verification). |
+| Minor: lobby switch | The off track was about 1.2:1 against the stage canvas. | `border-2 border-border-strong` in both states (4.12 / 4.80 vs stage canvas), knob travel adjusted (§7). Verification item. |
