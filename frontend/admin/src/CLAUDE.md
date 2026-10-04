@@ -16,9 +16,9 @@ Files directly in this directory:
 
 | File | What it does |
 |---|---|
-| `main.tsx` | Entry point (loaded by `../index.html`). Renders `<App />` inside `<StrictMode>` into `#root` and imports `index.css`. Byte-identical to the host's and player's `main.tsx`. |
-| `App.tsx` | Router **and** app shell. `BrowserRouter` with `basename={import.meta.env.BASE_URL}`. Defines two components inline: `RequireAdmin` (redirects to `/login` if `localStorage['token']` is missing, otherwise renders `<Outlet />`) and `AdminLayout` (left sidebar titled "Buzzer Admin" with `NavLink`s ordered, as of T4, Users, Courses, a visual break, then Games, Sessions, Guests — foregrounding the two admin-only tasks; a Logout button that removes the token and navigates to `/login`, and a `<main>` area holding `<Outlet />`). Routes are listed below. |
-| `index.css` | The three Tailwind directives, `box-sizing: border-box`, and a dark page background (`#0f172a`) with light text on `body`. Same rules as the host's (only the brace formatting differs). |
+| `main.tsx` | Entry point (loaded by `../index.html`). Renders `<App />` inside `<StrictMode>` into `#root`. Imports `@fontsource-variable/inter` before `index.css`. Byte-identical to the host's and player's `main.tsx`. |
+| `App.tsx` | Router **and** app shell. `BrowserRouter` with `basename={import.meta.env.BASE_URL}`. Defines two components inline: `RequireAdmin` (redirects to `/login` if `localStorage['token']` is missing, otherwise renders `<Outlet />`) and `AdminLayout` (left sidebar titled "Buzzer Admin" with `NavLink`s ordered, as of T4, Users, Courses, a visual break, then Games, Sessions, Guests — foregrounding the two admin-only tasks; a `ThemeToggle` and a Logout button that removes the token and navigates to `/login`, and a `<main>` area holding `<Outlet />`). The active `NavLink` gets a 3px `primary` bar via a `before:` pseudo-element. Routes are listed below. |
+| `index.css` | `@import '../../shared/theme/tokens.css'` (first line; T9 tokens, page colours, global focus outline), then the three Tailwind directives and `box-sizing: border-box`. Same rules as the host's (only the brace formatting differs). |
 
 Routes in `App.tsx`:
 
@@ -42,7 +42,7 @@ Subdirectories (each has its own `CLAUDE.md` with per-file detail):
 | Directory | What's in it |
 |---|---|
 | `pages/` | Nine flat page files, one per route above. Each holds its own state, calls `api`, and re-declares the small TypeScript types it needs. |
-| `components/` | `ui/` primitives: `Button`, `Card` (+ `CardHeader`, `CardContent`), `Input`. Identical to the host's copies; no `TimerBar`. |
+| `components/` | `ui/` primitives: `Button` (+ `buttonClasses`), `Card` (+ `CardHeader`, `CardTitle`, `CardContent`), `Input`, `Select`, `Textarea`, `Badge`, `segmented` class helpers, `ThemeToggle`. Byte-identical to the host's copies; no `TimerBar`. |
 | `lib/` | `api.ts` (`api.get/post/put/patch/delete/postForm/download` over `/api` with bearer token) and `utils.ts` (`cn`). |
 
 There is **no `types/` directory** in the admin app. Response and form types (`Course`, `Game`, `UserItem`, `Question`, …) are declared inside the page files that use them, and are duplicated where two pages need the same shape (e.g. `Course` and `Game` appear in several pages).
@@ -53,8 +53,8 @@ There is **no `types/` directory** in the admin app. Response and form types (`C
 - **Dependency direction inside `src/`:** `App.tsx` imports every page; `pages` import from `components` and `lib`; `components` import from `lib`; `lib` imports nothing local.
 - **Backend links:** all HTTP goes through `lib/api` under `/api`, mostly `/admin/...` (courses, roster, users, games, questions, sessions, exports, reports). `LoginPage` uses `/auth/login`. `SessionsPage` deletes via `/game/sessions/<id>`, the same endpoint the Host app uses. No page in this app opens a socket, and none calls `fetch` directly.
 - **Dev/build config (outside `src/`, read from `../vite.config.ts`):** dev server on port 5175, proxying only `/api` to `http://localhost:8000` (no `/socket.io` proxy, unlike host and player). Production builds use `base: '/admin/'`, which is what `import.meta.env.BASE_URL` gives the router `basename`.
-- **`../index.html`** matches the host's except for the title (`Buzzer Admin`).
-- **Relationship to the other apps:** the Admin app configures data that the Host and Player apps consume (games and questions, course access, rosters); the frontends don't import from one another and share no code package. The `/game/...` endpoints Host uses (`my-courses`, and, as of T4, `games`/`my-sessions`/`courses/<id>/roster*`/`games/<id>/questions*`) reflect the course access `UserDetailPage` grants — `my-games`, which existed pre-T4 and read a separate per-game grant, was removed along with that grant panel; course-level HOST access is now the only access model, checked directly by the backend rather than inferred here.
+- **`../index.html`** matches the host's except for the title (`Buzzer Admin`), including the inline theme bootstrap script.
+- **Relationship to the other apps:** the Admin app configures data that the Host and Player apps consume (games and questions, course access, rosters); the frontends don't import from one another; the only shared code is the dependency-free theme folder `frontend/shared/theme/` (T9 tokens, Tailwind preset, `theme.ts`). The `/game/...` endpoints Host uses (`my-courses`, and, as of T4, `games`/`my-sessions`/`courses/<id>/roster*`/`games/<id>/questions*`) reflect the course access `UserDetailPage` grants — `my-games`, which existed pre-T4 and read a separate per-game grant, was removed along with that grant panel; course-level HOST access is now the only access model, checked directly by the backend rather than inferred here.
 
 ## Gotchas
 
