@@ -5,10 +5,11 @@
 > and explains; **Verify** = something the implementer must check in the code before acting, because
 > design did not read that exact spot.
 >
-> **Status:** Goldfish test 1 run 2026-10-03. Its findings (C1–C10 plus minors) are folded in; see
-> [Revision log](#revision-log-goldfish-test-1). Needs a second Goldfish test before implementation.
-> All contrast ratios in this document were recomputed with the WCAG 2.1 relative-luminance formula
-> during the revision.
+> **Status:** Goldfish test 1 run 2026-10-03; its findings (C1–C10 plus minors) are folded in; see
+> [Revision log](#revision-log-goldfish-test-1). Goldfish test 2 run 2026-10-04; it independently
+> recomputed all 180 contrast pairs (0 failures, every quoted minimum matched) and found G1–G8, now
+> folded in; see [Revision log (Goldfish test 2)](#revision-log-goldfish-test-2). All contrast
+> ratios in this document were recomputed with the WCAG 2.1 relative-luminance formula.
 >
 > Visual reference: [`docs/design-references/notion-design-spec.md`](../design-references/notion-design-spec.md)
 > (the "Notion spec"). Architecture context: `frontend/CLAUDE.md` and each app's `src/CLAUDE.md`.
@@ -203,7 +204,10 @@ Three files, none importing anything:
 - `theme.borderRadius` is **replaced** with the Notion scale: `none` 0, `DEFAULT` 4px, `xs` 4px,
   `sm` 5px, `md` 8px, `lg` 12px, `xl` 16px, `2xl` 20px (game tiles only), `full` 9999px.
   - Note: this changes what existing `rounded-lg` / `rounded-xl` mean. Every file is being
-    restyled anyway; pick radii from the rules in §4, not from the old classes.
+    restyled anyway; pick radii from the rules in §5–§8, not from the old classes.
+  - Compared with Tailwind 3.4's default scale, the only key that disappears is `3xl`. Any
+    `rounded-3xl` (or a side/corner form such as `rounded-t-3xl`) would silently generate no CSS,
+    so the `radius-removed` guard rule (§9) rejects it.
 - `theme.extend.boxShadow`: `1: var(--shadow-1)`, `2: var(--shadow-2)`.
 - **Defaults that replacing `theme.colors` would otherwise break** (Tailwind 3.4 derives each from
   `colors.gray.*` / `colors.blue.*` with a literal fallback):
@@ -225,18 +229,39 @@ Three files, none importing anything:
 
 **`theme.ts`**
 Pure DOM, no imports. Storage key `buzzer-theme`, values `'light' | 'dark'`.
-- `getTheme(): 'light' | 'dark'`: stored value if valid, else
-  `matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'`.
-- `applyTheme(t)`: sets `document.documentElement.dataset.theme = t`.
-- `setTheme(t)`: stores, applies, notifies subscribers. **Only this function writes storage, and
-  only the toggle calls it.**
-- `toggleTheme()`: `setTheme(getTheme() === 'dark' ? 'light' : 'dark')`.
-- `subscribe(fn): () => void`, for the toggle's icon state.
+
+There are two ideas here, and they must not be confused: the **resolved** theme (what storage or
+the OS says) and the **applied** theme (what `<html data-theme>` currently is). The toggle always
+flips the *applied* theme. If it read the resolved theme instead, it would get stuck when storage
+is blocked: the write fails, the resolved theme stays the OS value, and every click would set the
+same theme again.
+
+- `resolveTheme()` (module-private): stored value if valid, else
+  `matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'`. Same logic as the
+  inline bootstrap.
+- `getTheme(): 'light' | 'dark'` (exported): the **applied** theme,
+  `document.documentElement.dataset.theme` if it is `'light'` or `'dark'`, else `resolveTheme()`
+  (in case the bootstrap did not run). Returns a string primitive, so it is safe as a
+  `useSyncExternalStore` snapshot.
+- `applyTheme(t)` (module-private): if `t` differs from the current `dataset.theme`, sets it and
+  calls every subscriber with `t`. **Every path that changes the theme goes through `applyTheme`,
+  so subscribers are always notified**: the toggle, the OS listener and the cross-tab listener.
+- `setTheme(t)`: sets the module-private flag `chosenThisPage = true`, writes storage (try/catch),
+  then `applyTheme(t)`. **Only this function writes storage, and only the toggle calls it.**
+- `toggleTheme()`: `setTheme(getTheme() === 'dark' ? 'light' : 'dark')`, flipping the applied theme.
+- `subscribe(fn): () => void`: adds `fn`, returns its unsubscribe.
 - On module load, it registers two listeners:
-  - a `matchMedia` change listener that re-applies the theme **only while nothing is stored**;
-  - a `storage` event listener, so other open tabs of the same origin follow.
+  - `matchMedia` change: `if (!hasStoredTheme() && !chosenThisPage) applyTheme(resolveTheme())`.
+    The `chosenThisPage` check keeps a manual choice in force for the rest of the page's life
+    even when storage is blocked and the write failed.
+  - `storage` event: if `e.key === 'buzzer-theme'` or `e.key === null` (storage cleared), then
+    `applyTheme(resolveTheme())`, so other open tabs of the same origin follow.
 - Every `localStorage` access is wrapped in try/catch (private mode or blocked storage). On failure
-  it behaves as "nothing stored" and never throws.
+  a read behaves as "nothing stored" and a write is skipped. It never throws. With storage blocked,
+  a manual choice therefore lasts until reload, and after reload the OS preference applies again
+  (accepted; see Known open risks).
+- **ThemeToggle reads it with** `useSyncExternalStore(subscribe, getTheme)` (React 18, no extra
+  dependency), so its icon and `aria-pressed` follow OS and cross-tab changes as well as clicks.
 - Import path from `src/components/ui/ThemeToggle.tsx` (all three apps, same depth):
   `import { subscribe, toggleTheme, getTheme } from '../../../../shared/theme/theme';`
 
@@ -379,9 +404,11 @@ further action.
 
 ### 5. Primitives (`src/components/ui/`, per app)
 
-**Host and Admin: byte-identical copies** of `button`, `card`, `input`, plus new `select`,
-`textarea`, `badge`, `ThemeToggle` (and `segmented` — see below). Host keeps its own `TimerBar`.
-After editing, `diff` host vs admin for these files must be empty.
+**Host and Admin: byte-identical copies** of `button.tsx`, `card.tsx`, `input.tsx`, plus new
+`select.tsx`, `textarea.tsx`, `badge.tsx`, `segmented.ts` and `ThemeToggle.tsx`, all in
+`src/components/ui/`. New files follow the existing lowercase convention, except `ThemeToggle.tsx`,
+whose name the §2 import path fixes. Host keeps its own `TimerBar`. After editing, `diff` host vs
+admin for these files must be empty.
 
 - **Button.**
   - Variants:
@@ -400,8 +427,13 @@ After editing, `diff` host vs admin for these files must be empty.
     handles focus.
 - **Card.**
   - `rounded-lg border border-border bg-surface`, no shadow by default (Notion level 0).
-  - Prop `elevated` adds `shadow-1`.
-  - Header `px-6 pt-6 pb-2`, title `text-heading-3`; content `px-6 pb-6`.
+  - Prop `elevated` adds `shadow-1`. Destructure it so it is never spread onto the `<div>`.
+  - `CardHeader` `px-6 pt-6 pb-2`; `CardContent` `px-6 pb-6`.
+  - **New export `CardTitle`** in `card.tsx`: an `<h2>` with `text-heading-3 text-fg`, accepting
+    `className` and native heading props (same pattern as the other Card parts). Today the context
+    docs list only `Card`, `CardHeader`, `CardContent`, so any heading a caller currently writes
+    inside `CardHeader` becomes `<CardTitle>`. A caller that needs a different heading level keeps
+    its own element and adds `text-heading-3 text-fg`.
 - **Input / Select / Textarea.**
   - `rounded-sm border border-border-strong bg-surface text-fg placeholder:text-fg-muted px-3 h-10`.
   - Textarea uses `py-2` and no fixed height.
@@ -417,18 +449,27 @@ After editing, `diff` host vs admin for these files must be empty.
 - **Segmented** (two-or-more-option toggle used by the T8 Text/Image switch, the Sessions
   tabs/format buttons, the UserDetailPage toggles, the Player NamePage mode toggle and the Host
   HomePage nav pills).
-  - Track `bg-surface-sunken rounded-md p-1`.
-  - Active option `bg-surface text-fg shadow-1`. Inactive option `text-fg-muted hover:text-fg`.
-  - **ARIA depends on what the option is:**
-    - a `<button>` that switches state (Text/Image, Sessions filter and format, HOST/PLAYER, NamePage
-      mode): `aria-pressed="true"` on the active option and `"false"` on the others;
+  - **Decided: class helpers, not a component**, because the same look has to work on `<button>`
+    and on `NavLink`/`Link`, and a component would need to wrap both. File
+    `src/components/ui/segmented.ts` (plain `.ts`, no JSX) exports exactly:
+    - `segmentedTrack: string` = `inline-flex items-center gap-1 bg-surface-sunken rounded-md p-1`
+    - `segmentedOption(active: boolean): string` = `cn('inline-flex items-center justify-center h-8 px-3 rounded-sm text-sm font-medium', active ? 'bg-surface text-fg shadow-1' : 'text-fg-muted hover:text-fg')`
+  - Usage: the track element gets `className={segmentedTrack}`; each option gets
+    `className={segmentedOption(isActive)}`. With `NavLink`, pass
+    `className={({ isActive }) => segmentedOption(isActive)}`.
+  - Callers add any width or layout classes, e.g. `cn(segmentedTrack, 'w-full')`.
+  - **ARIA is the caller's job, and it depends on what the option is:**
+    - a `<button type="button">` that switches state (Text/Image, Sessions filter and format,
+      HOST/PLAYER, NamePage mode): `aria-pressed="true"` on the active option and `"false"` on the
+      others;
     - a navigation link (Host HomePage pills: Play / Manage Games / Roster): **no** `aria-pressed`.
       The active link gets `aria-current="page"`, which `NavLink` sets automatically. If a plain
       `Link` is used, set it by hand.
-  - May be a component or a documented class pattern; either way identical in host and admin.
+  - Host and Admin `segmented.ts` are byte-identical. Player has its own copy (below).
 - **ThemeToggle.**
-  - A `<button type="button">` that calls `toggleTheme()` and subscribes via `subscribe()` for its
-    state.
+  - A `<button type="button">` that calls `toggleTheme()` on click and reads its state with
+    `const isDark = useSyncExternalStore(subscribe, getTheme) === 'dark'` (§2).
+  - It renders only the button. Placement (`fixed …` wrapper) is the caller's job, per §6–§8.
   - **ARIA (Decided):** a fixed accessible name plus a pressed state, never a name that changes:
     `aria-label="Dark theme"` and `aria-pressed={isDark}`. A screen reader then says "Dark theme,
     toggle button, pressed / not pressed". (A changing label combined with `aria-pressed` would say
@@ -437,11 +478,22 @@ After editing, `diff` host vs admin for these files must be empty.
   - `h-10 w-10 rounded-md` in host/admin, `h-12 w-12 rounded-full` in player.
   - Uses the ghost styling.
 
-**Player** (its own restyled copies):
-- Button: same variants, but radius `rounded-full` (pill) and sizes md `h-12`, lg `h-14 text-lg`.
-  There is no sm (every tap target is ≥48px).
+**Player** (its own restyled copies of `button.tsx`, `card.tsx`, `input.tsx`, `TimerBar.tsx`, plus
+new `segmented.ts` and `ThemeToggle.tsx`; Player has no `select`, `textarea` or `badge`):
+- Button:
+  - Same four variants and the same `default`→`primary` / `outline`→`secondary` rename, but radius
+    `rounded-full` (pill).
+  - Sizes: md `h-12 px-5 text-base` (default), lg `h-14 px-6 text-lg`. **`sm` is removed from the
+    `size` type** (every tap target is ≥48px). Any existing `size="sm"` call site becomes `md`.
+    Because the union no longer contains `sm`, `tsc -b` flags every one, so `npm run build` finds
+    them.
+  - Press feedback: keep the existing `active:scale-95`, written as
+    `motion-safe:active:scale-95 transition-transform`, so it respects reduced motion.
 - Input: `rounded-md h-14 text-xl`.
-- Card: `rounded-xl`.
+- Card: `rounded-xl`, with the same `elevated` prop and `CardTitle` export as Host/Admin.
+- Segmented (`segmented.ts`): same two exports and ARIA rules as Host/Admin, with Player values:
+  - `segmentedTrack` = `flex w-full gap-1 bg-surface-sunken rounded-full p-1`
+  - `segmentedOption(active)` = `cn('flex-1 inline-flex items-center justify-center h-12 px-4 rounded-full text-base font-semibold', active ? 'bg-surface text-fg shadow-1' : 'text-fg-muted hover:text-fg')`
 - ThemeToggle as above.
 
 **TimerBar** (host and player):
@@ -631,12 +683,31 @@ and are not separate render branches.
   In the normal branch, the div sits inside the Provider, around the banner and `<Outlet />`.
 - Same rule as Host: no render path may return markup outside that wrapper.
 - Error branch: message `text-title text-danger-fg`. The raw `Back to Join` button becomes
-  `<Button variant="secondary">`. The Player `ThemeToggle` stays visible because `App.tsx` renders
-  it on every route.
+  `<Button variant="secondary">`. The error branch renders its own toggle (below).
 
-**Theme toggle and top spacing:**
-- Player `App.tsx` renders `ThemeToggle` fixed `top-3 right-3 z-40` on every route.
-- Every page root gets `pt-16` minimum so content never sits under the toggle.
+**Theme toggle placement and routing (Player): same pattern as Host §7.**
+Why: custom properties inherit through the **DOM**. A toggle rendered by `App.tsx` sits outside the
+`GameLayout` stage wrapper, so on `/game/*` it would draw with *paper* tokens on top of the indigo
+stage. Measured in the light theme: ghost icon `#31302e` on stage canvas `#213183` is **1.15:1**,
+and the paper focus outline `#0075de` on it is **2.51:1** (fails the 3:1 non-text minimum). A toggle
+on stage must therefore be a DOM descendant of the `data-surface="stage"` div.
+- **Paper routes:** Player `App.tsx` defines `PaperThemeToggle`, rendered as a sibling of
+  `<Routes>` inside `<BrowserRouter>` (`App.tsx` creates the `BrowserRouter` itself, per
+  `player/src/CLAUDE.md`, so `App` cannot call router hooks).
+  - It calls `useMatch('/game/:code/*')`. If that matches, it returns `null`. Otherwise it renders
+    `<div className="fixed top-3 right-3 z-40"><ThemeToggle /></div>`.
+  - Result: exactly one toggle on `/join`, `/login`, `/name/:code` and the `*` redirect, and none
+    from `App` on `/game/*`.
+- **Stage routes:** Player `GameLayout` renders the same
+  `<div className="fixed top-3 right-3 z-40"><ThemeToggle /></div>` **inside the stage wrapper, in
+  both render branches** (normal and error). It is the wrapper's last child, so it sits above the
+  page content.
+- Result: exactly one toggle on every Player route, always drawn with the tokens of the surface
+  behind it (gold focus outline and light icon on stage).
+
+**Top spacing:**
+- Every page root (paper pages and every `game/` child page) gets `pt-16` minimum so content never
+  sits under the toggle (`top-3` + `h-12` = 60px < 64px).
 - The host-disconnected banner (`GameLayout`) becomes
   `bg-warning-solid text-on-warning text-body-sm font-semibold z-50`. It may cover the toggle
   while shown, which is accepted.
@@ -660,6 +731,11 @@ and are not separate render branches.
 
 - T/F: True uses `tile-4` (green) with ✓ "True"; False uses `tile-1` (red) with ✗ "False". Each is
   `min-h-24 text-heading-2`.
+- **Glyph encoding (applies to every glyph T9 adds: ▲ ◆ ● ■ ✓ ✗ ○ and the like, in all apps):**
+  write them as literal UTF-8 characters in the source, or as JS `\u` escapes inside a JS string
+  (`{'▲'}`). Never use numeric HTML entities (`&#9650;`, `&#10003;`): `#9650` matches the
+  `hex` guard rule (§9). Mark glyphs `aria-hidden="true"` where the text next to them already says
+  the same thing (the letter, "True", "Correct").
 - After submit or lock: tiles get `aria-disabled` and `saturate-50 brightness-75 cursor-not-allowed`
   (via the `filter` utilities, so the label/tile pair dims together). Dimmed ratios are 4.41–6.02,
   computed in §4. **Decided:** accepted as a WCAG-exempt disabled state, with no further check.
@@ -719,19 +795,36 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
   | `hex` | `#[0-9a-fA-F]{3,8}\b` | hex literals |
   | `colour-fn` | `\b(rgba?\|hsla?)\(` | `rgb()`/`hsl()` literals and arbitrary values such as `shadow-[…rgb(…)]` |
   | `dark-variant` | `(^\|[\s"'\x60{:])dark:` | `dark:` variants |
-  | `focus-ring` | `\bfocus(-visible)?:(ring\|outline-none)\b\|\bring-offset-` | leftover per-element focus rings (the global rule owns focus) |
+  | `focus-ring` | `\bfocus(-visible)?:(ring\|outline-none)\b\|\bring-offset-\|\boutline-(none\|0)\b` | leftover per-element focus rings, plus bare `outline-none` / `outline-0`, which would silently delete the global focus outline (see below) |
+  | `radius-removed` | `\brounded(-[a-z]{1,2})?-3xl\b` | `rounded-3xl` and its side/corner forms, which generate nothing once `borderRadius` is replaced (§2) |
 
   (`\|` above is a table escape. In the script it is a plain `|`. `\x60` is a backtick.)
+- **Why bare `outline-none` is banned:** `.outline-none` (one class) and `:focus-visible` (one
+  pseudo-class) have equal specificity, and Tailwind emits utilities after `@layer base`, so the
+  utility wins and the element has no focus outline at all. No T9 element needs `outline-none`:
+  `:focus:not(:focus-visible)` already removes the outline for mouse clicks.
+- **Glyph entities:** the `hex` rule matches numeric HTML entities such as `&#9650;`. The fix is in
+  the source (literal characters, §8), not an exemption in the guard.
 - **Output:** one line per hit, `path:line: [rule] matched-text`, then a summary. Exit 1 if there
   are any hits. Otherwise print `check:ui OK (<n> files)` and exit 0.
 - **Confirmed** baseline: today the only `hex`/`colour-fn` hits are the `body` rules in the three
   `src/index.css` files, which §3 removes. There are no `dark:` usages. The `palette` rule will hit
-  roughly 980 lines until §6–§8 are done.
+  roughly 980 lines until §6–§8 are done. `focus-ring` and `radius-removed` have no recorded
+  baseline. Expect `focus-ring` hits in today's primitives (e.g. the indigo focus rings on
+  `input.tsx`); §5 removes them.
 
 **`scripts/check_contrast.mjs`** (Node ≥ 18, built-ins only):
 - Parses `frontend/shared/theme/tokens.css`. It reads only declarations whose value is exactly three
   integers 0–255 (an RGB triplet) and skips everything else (`--shadow-*`, `color-scheme`, the
   `@layer base` rules).
+- **Matching blocks to scopes:** one selector can head more than one block. For example,
+  `[data-surface="stage"]` is both the stage token block and the `@layer base` rule that paints the
+  stage background. For each of the four scope selectors, the script collects triplet declarations
+  from **every** block whose selector text equals that scope's, after whitespace is normalised. It
+  includes blocks nested in `@layer` and lets a later declaration win, as the cascade does. It must
+  not take only the first or last matching block.
+- **Sanity check:** if any of the four scopes yields zero triplet declarations, the script exits
+  non-zero with a parse error rather than reporting a vacuous pass.
 - **Builds four complete token sets by layering scopes the way the cascade does:**
   - `light` = the `:root, [data-theme="light"]` block;
   - `dark` = `light` overlaid with the `[data-theme="dark"]` block;
@@ -799,7 +892,8 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
      changes (preset, `fs.allow`, Inter); the emitted-config note.
    - each `src/CLAUDE.md`: `index.css`; theme bootstrap; Player viewport.
    - each `components/CLAUDE.md`: new primitives, renamed Button variants, Button `xl` and Badge
-     `size`, ThemeToggle.
+     `size`, `CardTitle`, the `segmented.ts` class helpers, ThemeToggle; Player Button lost `sm`.
+   - each `src/CLAUDE.md`: `App.tsx`'s `PaperThemeToggle` (Host and Player).
    - each `lib/CLAUDE.md`: `cn` now uses `extendTailwindMerge` with the custom font sizes and
      shadows.
    - each `pages/CLAUDE.md` where layout/stage notes change.
@@ -812,8 +906,10 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
 - [ ] `npm run check:ui` and `npm run check:contrast` exit 0 when run from the stock macOS shell (and
       from Linux/CI). The contrast report shows 180 pairs, 0 failures, and is committed as
       `docs/ui/contrast-report.md`.
-- [ ] `diff` host vs admin for `button`, `card`, `input`, `select`, `textarea`, `badge`,
-      `ThemeToggle` (and `segmented` if a component) and `src/lib/utils.ts` is empty.
+- [ ] `diff` host vs admin for `button.tsx`, `card.tsx`, `input.tsx`, `select.tsx`, `textarea.tsx`,
+      `badge.tsx`, `segmented.ts`, `ThemeToggle.tsx` and `src/lib/utils.ts` is empty.
+- [ ] `check:ui` self-test: temporarily add `outline-none`, `rounded-3xl` and `&#9650;` to any
+      scanned file; each is reported (`focus-ring`, `radius-removed`, `hex`). Revert.
 - [ ] `cn` merge check: the rendered Player Submit button's `class` contains both `text-on-primary`
       and `text-heading-3`, and its label is visible on the white stage pill.
 - [ ] Preset defaults: an element with a bare `border` class shows the hairline `border` colour (not
@@ -823,7 +919,12 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
 - [ ] With nothing stored, flipping the OS theme live switches an open app.
 - [ ] Click the toggle → theme flips, `localStorage['buzzer-theme']` is set, reload keeps it, and
       flipping the OS no longer changes it.
-- [ ] Under nginx (`:8080`), a second tab of another app follows a toggle (`storage` event).
+- [ ] Under nginx (`:8080`), a second tab of another app follows a toggle (`storage` event), and
+      that tab's toggle icon and `aria-pressed` update too.
+- [ ] With nothing stored, flipping the OS theme also updates the toggle's icon and `aria-pressed`.
+- [ ] Storage blocked (DevTools → Application → block site data, or cookies disabled): no console
+      errors; each click flips the theme (light → dark → light, never stuck); after a click,
+      flipping the OS does not override it until reload.
 - [ ] Keyboard only, in both themes: Tab through every route of every app; every interactive element
       shows the focus outline (blue on paper, gold on stage); no mouse-click focus rings.
 - [ ] ThemeToggle in the browser accessibility tree (DevTools → Accessibility): name "Dark theme",
@@ -833,6 +934,9 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
       `GameLayout` error screen (open `/game/ZZZZZZ/lobby` for a room that doesn't exist) it is at the
       top right, and the screen uses stage colours.
 - [ ] Player `GameLayout` error screen uses stage colours, and the toggle is visible.
+- [ ] Player toggle placement: exactly one toggle on every route. On `/game/:code/*`, in **light**
+      theme, DevTools shows the toggle as a descendant of the `data-surface="stage"` div, its icon is
+      light on indigo, and its keyboard focus outline is gold.
 - [ ] Host stage typography: in DevTools, no element on a stage route has a computed `font-size`
       below 20px except the corner panel's "Room Code" label.
 - [ ] Stage status surfaces readable in both themes: Player click_region image-load error box (point
@@ -864,6 +968,16 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
 - **Shared `localStorage` under nginx** (one origin): a toggle in Admin changes the Host projector in
   the same browser. In Vite dev (separate ports) that won't happen, so dev and prod differ.
 - **No path back to "follow OS"** after a manual toggle, short of clearing storage. Accepted.
+- **Blocked storage forgets the choice on reload.** With `localStorage` unavailable, a manual
+  toggle lasts only for that page (`chosenThisPage`). After reload the OS preference applies again.
+  Accepted: there is nowhere else to persist it without cookies.
+- **Three toggle render sites per stage app.** Host and Player each render the toggle from
+  `App.tsx` (paper) and from both `GameLayout` branches (stage). A future route or `GameLayout`
+  branch that forgets one shows zero toggles, or two. The `useMatch` pattern and the "every render
+  branch" rule in §7/§8 are the mitigation, and the Verification placement checks catch it.
+- **Segmented ARIA is not enforced by code.** As class helpers, `segmented.ts` cannot add
+  `aria-pressed`/`aria-current`. Each caller must, per §5. The keyboard/accessibility-tree pass in
+  Verification is the only check.
 - **Pinch-zoom enabled:** a stray pinch can zoom mid-question. This is the accessible trade-off.
 - **Tiles vs stage are only ~2:1** apart. Identity rests on the raised edge, glyph and letter, not
   on the tile/background contrast; check this visually.
@@ -900,3 +1014,20 @@ the `tailwind-merge` config, the stage wrapper element, and the Badge/Button siz
 | C9 | Replacing `theme.colors` breaks default border colour (→ `currentColor`), ring colour (→ `#3b82f6`) and placeholder colour (→ `#9ca3af`). | `borderColor.DEFAULT`, `ringColor.DEFAULT` in the preset; placeholder rule in `tokens.css` with matching specificity (§2). |
 | C10 | ThemeToggle combined a changing `aria-label` with `aria-pressed`. | Fixed name "Dark theme" + `aria-pressed`, icon `aria-hidden` (§5); accessibility-tree check (Verification). |
 | Minor | Missing contrast pairs; shadow tokens break naive parsing; HomePage nav pills using `aria-pressed`; QR instance ambiguity; lockfiles; `theme.ts` import path; dimmed-tile "Verify" left open. | Pair list + triplet-only parsing (§9); Segmented link variant uses `aria-current` (§5, §7); both QR wrappers named (§7); lockfile row (§3); import path (§2); dimmed tiles computed and accepted as exempt (§4, §8). |
+
+## Revision log (Goldfish test 2)
+
+Goldfish test 2 (fresh session, 2026-10-04) loaded only this spec and the frontend context
+hierarchy. It recomputed all 180 contrast pairs from the §4 tables: 0 failures, and every quoted
+minimum matched. It found the gaps below. Scope is unchanged.
+
+| Finding | Problem | Resolution (section) |
+|---|---|---|
+| G1 | Player `App.tsx` rendered the toggle on every route, so on `/game/*` it sat outside the stage wrapper and drew with paper tokens on indigo: icon 1.15:1, focus outline 2.51:1 (light theme). This contradicted the "toggle is visible" check. | Same pattern as Host: `PaperThemeToggle` with `useMatch` in `App.tsx`, and a toggle inside the stage wrapper in both `GameLayout` branches (§8). New placement check (Verification). |
+| G2 | `theme.ts`: the OS and `storage` listeners didn't notify subscribers (stale icon / `aria-pressed`). `toggleTheme()` read the resolved theme, so with blocked storage it set the same theme on every click. | Applied vs resolved theme split; `getTheme()` returns the applied theme; all changes go through `applyTheme`, which notifies; `chosenThisPage` flag; ThemeToggle uses `useSyncExternalStore` (§2, §5). Verification for OS/cross-tab icon sync and blocked storage; risk recorded. |
+| G3 | Segmented was "component or class pattern", undecided, and missing from Player's primitive list although NamePage uses it. | Decided: class helpers `segmentedTrack` / `segmentedOption(active)` in `segmented.ts`, exact classes for Host/Admin and Player, ARIA left to the caller (§5). Added to the `diff` list (Verification); risk recorded. |
+| G4 | Bare `outline-none` / `outline-0` beat the global `:focus-visible` rule (equal specificity, utilities emitted later), and the guard didn't catch them. | `focus-ring` rule extended, with the reason (§9). Guard self-test (Verification). |
+| G5 | "Title `text-heading-3`" had no element: there is no `CardTitle`. | New `CardTitle` export (`<h2>`), in all three apps (§5). |
+| G6 | Player Button dropped `sm` without saying what happens to existing call sites, or whether `active:scale-95` stays. | `sm` removed from the type, so `tsc -b` finds the call sites, which become `md`; exact md/lg classes; press feedback kept as `motion-safe:active:scale-95` (§5). |
+| G7 | Cross-reference "radius rules in §4" pointed at the token tables. Replacing `borderRadius` silently drops `rounded-3xl`. | Reference fixed to §5–§8; new `radius-removed` guard rule (§2, §9). |
+| G8 | `[data-surface="stage"]` heads two blocks in `tokens.css`, so a first/last-block parser is wrong. Numeric HTML entities for glyphs (`&#9650;`) trip the `hex` rule. | Contrast parser merges every matching block and fails on an empty scope (§9). Glyphs written as literal characters or JS `\u` escapes (§8, §9). |
