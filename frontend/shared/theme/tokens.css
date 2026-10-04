@@ -1,0 +1,214 @@
+/*
+ * Buzzer semantic colour tokens (T9). Shared by host, player and admin.
+ *
+ * This is the ONLY file in the frontends allowed to contain colour literals.
+ * Every colour token is an RGB channel triplet so Tailwind's
+ * `rgb(var(--name) / <alpha-value>)` keeps opacity modifiers working.
+ * Values and contrast rationale: docs/plans/t9-ui-theming.md §4.
+ * Re-verify with `npm run check:contrast` after any change.
+ *
+ * Scopes:
+ *   1. :root, [data-theme="light"]               light paper
+ *   2. [data-theme="dark"]                       dark paper
+ *   3. [data-surface="stage"]                    gameplay stage, light theme
+ *   4. [data-theme="dark"] [data-surface="stage"] gameplay stage, dark theme
+ * Scopes 3 and 4 declare every stage-table token; *-solid, on-*, tile-*,
+ * on-tile-*, tile-edge, qr-plate and the shadows inherit from the html theme.
+ */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  --canvas: 246 245 244;
+  --surface: 255 255 255;
+  --surface-sunken: 239 238 236;
+  --border: 230 230 230;
+  --border-strong: 143 138 132;
+
+  --fg: 25 25 24;
+  --fg-secondary: 49 48 46;
+  --fg-muted: 97 93 89;
+  --fg-disabled: 163 158 152;
+
+  --primary: 0 117 222;
+  --primary-hover: 0 91 171;
+  --on-primary: 255 255 255;
+  --primary-subtle: 232 242 252;
+  --link: 0 91 171;
+  --focus: 0 117 222;
+
+  --success-fg: 24 117 52;
+  --danger-fg: 198 40 40;
+  --warning-fg: 154 75 0;
+  --success-subtle: 237 247 239;
+  --danger-subtle: 253 236 236;
+  --warning-subtle: 253 241 227;
+  --success-solid: 26 127 55;
+  --danger-solid: 198 40 40;
+  --warning-solid: 242 194 48;
+  --on-success: 255 255 255;
+  --on-danger: 255 255 255;
+  --on-warning: 25 25 24;
+
+  --tile-1: 196 48 43;
+  --tile-2: 0 98 196;
+  --tile-3: 242 194 48;
+  --tile-4: 24 128 58;
+  --tile-5: 122 63 194;
+  --tile-6: 181 74 0;
+  --tile-7: 192 40 127;
+  --tile-8: 29 125 121;
+  --on-tile-1: 255 255 255;
+  --on-tile-2: 255 255 255;
+  --on-tile-3: 25 25 24;
+  --on-tile-4: 255 255 255;
+  --on-tile-5: 255 255 255;
+  --on-tile-6: 255 255 255;
+  --on-tile-7: 255 255 255;
+  --on-tile-8: 255 255 255;
+  --tile-edge: 255 255 255;
+  --qr-plate: 255 255 255;
+
+  --shadow-1:
+    rgba(0, 0, 0, 0.01) 0 0.175px 1.041px,
+    rgba(0, 0, 0, 0.02) 0 0.8px 2.925px,
+    rgba(0, 0, 0, 0.027) 0 2.025px 7.847px,
+    rgba(0, 0, 0, 0.04) 0 4px 18px;
+  --shadow-2:
+    rgba(0, 0, 0, 0.01) 0 1px 3px,
+    rgba(0, 0, 0, 0.02) 0 3px 7px,
+    rgba(0, 0, 0, 0.02) 0 7px 15px,
+    rgba(0, 0, 0, 0.04) 0 14px 28px,
+    rgba(0, 0, 0, 0.05) 0 23px 52px;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --canvas: 25 25 25;
+  --surface: 32 32 32;
+  --surface-sunken: 37 37 37;
+  --border: 47 47 47;
+  --border-strong: 122 119 116;
+
+  --fg: 235 235 234;
+  --fg-secondary: 211 209 203;
+  --fg-muted: 155 154 151;
+  --fg-disabled: 90 88 86;
+
+  --primary: 0 117 222;
+  --primary-hover: 0 91 171;
+  --on-primary: 255 255 255;
+  --primary-subtle: 28 43 58;
+  --link: 82 156 202;
+  --focus: 82 156 202;
+
+  --success-fg: 76 194 109;
+  --danger-fg: 255 115 105;
+  --warning-fg: 255 163 68;
+  --success-subtle: 31 51 36;
+  --danger-subtle: 58 31 31;
+  --warning-subtle: 58 42 20;
+
+  /* Same stacks as light at ~3x alpha; they vanish on dark otherwise. */
+  --shadow-1:
+    rgba(0, 0, 0, 0.03) 0 0.175px 1.041px,
+    rgba(0, 0, 0, 0.06) 0 0.8px 2.925px,
+    rgba(0, 0, 0, 0.081) 0 2.025px 7.847px,
+    rgba(0, 0, 0, 0.12) 0 4px 18px;
+  --shadow-2:
+    rgba(0, 0, 0, 0.03) 0 1px 3px,
+    rgba(0, 0, 0, 0.06) 0 3px 7px,
+    rgba(0, 0, 0, 0.06) 0 7px 15px,
+    rgba(0, 0, 0, 0.12) 0 14px 28px,
+    rgba(0, 0, 0, 0.15) 0 23px 52px;
+}
+
+[data-surface="stage"] {
+  color-scheme: dark;
+
+  --canvas: 33 49 131;
+  --surface: 46 62 147;
+  --surface-sunken: 26 39 107;
+  --border: 74 88 159;
+  --border-strong: 142 152 208;
+
+  --fg: 255 255 255;
+  --fg-secondary: 228 231 250;
+  --fg-muted: 199 205 242;
+  --fg-disabled: 139 148 201;
+
+  --primary: 255 255 255;
+  --primary-hover: 228 231 250;
+  --on-primary: 33 49 131;
+  --primary-subtle: 61 78 168;
+  --link: 199 205 242;
+  --focus: 242 194 48;
+
+  --success-fg: 111 220 140;
+  --danger-fg: 255 161 152;
+  --warning-fg: 255 183 102;
+  --success-subtle: 23 61 82;
+  --danger-subtle: 74 33 83;
+  --warning-subtle: 69 48 77;
+}
+
+[data-theme="dark"] [data-surface="stage"] {
+  color-scheme: dark;
+
+  --canvas: 20 26 69;
+  --surface: 30 37 87;
+  --surface-sunken: 15 20 54;
+  --border: 52 61 120;
+  --border-strong: 125 134 194;
+
+  --fg: 255 255 255;
+  --fg-secondary: 228 231 250;
+  --fg-muted: 199 205 242;
+  --fg-disabled: 110 119 176;
+
+  --primary: 255 255 255;
+  --primary-hover: 228 231 250;
+  --on-primary: 33 49 131;
+  --primary-subtle: 43 52 115;
+  --link: 199 205 242;
+  --focus: 242 194 48;
+
+  --success-fg: 111 220 140;
+  --danger-fg: 255 161 152;
+  --warning-fg: 255 183 102;
+  --success-subtle: 17 48 58;
+  --danger-subtle: 58 24 56;
+  --warning-subtle: 53 38 56;
+}
+
+@layer base {
+  html,
+  body {
+    background: rgb(var(--canvas));
+    color: rgb(var(--fg));
+  }
+
+  /* Global focus: every raw button, link, select and input gets a visible ring. */
+  :focus-visible {
+    outline: 2px solid rgb(var(--focus));
+    outline-offset: 2px;
+  }
+
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  [data-surface="stage"] {
+    background: rgb(var(--canvas));
+    color: rgb(var(--fg));
+  }
+
+  /* Same selector as preflight's (which hard-codes gray-400); emitted after it, so it wins. */
+  input::placeholder,
+  textarea::placeholder {
+    color: rgb(var(--fg-muted));
+    opacity: 1;
+  }
+}

@@ -7,7 +7,9 @@
     "dev:player": "npm run dev --prefix frontend/player",
     "dev:admin": "npm run dev --prefix frontend/admin",
     "build": "npm run build --prefix frontend/host && npm run build --prefix frontend/player && npm run build --prefix frontend/admin",
-    "install:all": "npm install --prefix frontend/host && npm install --prefix frontend/player && npm install --prefix frontend/admin"
+    "install:all": "npm install --prefix frontend/host && npm install --prefix frontend/player && npm install --prefix frontend/admin",
+    "check:ui": "node scripts/check_ui_tokens.mjs",
+    "check:contrast": "node scripts/check_contrast.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.0.0"

@@ -6,6 +6,8 @@ export default defineConfig(({ mode }) => ({
   base: mode === 'production' ? '/admin/' : '/',
   server: {
     port: 5175,
+    // Allow serving ../shared/theme from dev.
+    fs: { allow: ['..'] },
     proxy: {
       '/api': { target: 'http://localhost:8000', changeOrigin: true },
     },

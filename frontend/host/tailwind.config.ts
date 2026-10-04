@@ -1,13 +1,8 @@
 import type { Config } from 'tailwindcss';
+import preset from '../shared/theme/tailwind-preset';
 
 export default {
+  presets: [preset as unknown as Partial<Config>],
   content: ['./index.html', './src/**/*.{ts,tsx}'],
-  theme: {
-    extend: {
-      fontFamily: {
-        sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'Helvetica', 'Arial', 'sans-serif'],
-      },
-    },
-  },
   plugins: [],
 } satisfies Config;
