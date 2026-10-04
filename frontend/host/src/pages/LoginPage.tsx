@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
-import { Button } from '../components/ui/button';
+import { Button, buttonClasses } from '../components/ui/button';
+import { cn } from '../lib/utils';
 import { Input } from '../components/ui/input';
 import { Card, CardContent, CardHeader } from '../components/ui/card';
 
@@ -70,29 +71,27 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
-      <Card className="w-full max-w-md">
+    <div className="min-h-screen flex items-center justify-center p-4 pt-16 bg-canvas">
+      <Card elevated className="w-full max-w-md">
         <CardHeader>
-          <h1 className="text-2xl font-bold text-slate-100">Buzzer</h1>
-          <p className="text-slate-400 text-sm mt-1">Host Sign In</p>
+          <h1 className="text-heading-2 text-fg">Buzzer</h1>
+          <p className="text-fg-muted text-sm mt-1">Host Sign In</p>
         </CardHeader>
         <CardContent className="space-y-4">
           {/* Primary: UW NetID SSO */}
           <a
             href="/api/auth/oauth2-callback?redirect_to=/host/login"
-            className={`flex items-center justify-center w-full py-2.5 px-4 rounded-lg font-medium transition-colors
-              ${loading
-                ? 'bg-slate-700 text-slate-500 pointer-events-none'
-                : 'bg-indigo-600 hover:bg-indigo-500 text-white'
-              }`}
+            className={cn(buttonClasses({ variant: 'primary', size: 'lg' }), 'w-full')}
+            aria-disabled={loading ? 'true' : undefined}
+            tabIndex={loading ? -1 : undefined}
           >
             Sign in with UW NetID
           </a>
 
           <div className="flex items-center gap-3">
-            <div className="flex-1 h-px bg-slate-700" />
-            <span className="text-slate-500 text-xs">or local account</span>
-            <div className="flex-1 h-px bg-slate-700" />
+            <div className="flex-1 h-px bg-border" />
+            <span className="text-fg-muted text-xs">or local account</span>
+            <div className="flex-1 h-px bg-border" />
           </div>
 
           {/* Secondary: username/password for admin & local accounts */}
@@ -113,8 +112,8 @@ export default function LoginPage() {
               autoComplete="current-password"
               required
             />
-            {error && <p className="text-red-400 text-sm">{error}</p>}
-            <Button type="submit" variant="outline" className="w-full" disabled={loading}>
+            {error && <p className="text-danger-fg text-sm bg-danger-subtle rounded-md px-3 py-2">{error}</p>}
+            <Button type="submit" variant="secondary" className="w-full" disabled={loading}>
               {loading ? 'Signing in…' : 'Sign In'}
             </Button>
           </form>

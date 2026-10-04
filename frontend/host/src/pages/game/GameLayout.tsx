@@ -2,6 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { Outlet, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import { QRCodeSVG } from 'qrcode.react';
+import { Button } from '../../components/ui/button';
+import { ThemeToggle } from '../../components/ui/ThemeToggle';
 import { io, Socket } from 'socket.io-client';
 import type {
   AnswerPhaseEndedPayload,
@@ -210,15 +212,19 @@ export default function GameLayout() {
     socketRef.current?.emit('host_lock_question', {});
   }, []);
 
+  // Every render path stays inside one data-surface="stage" wrapper so the stage tokens apply.
   if (error) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4">
-        <div className="text-center space-y-4">
-          <p className="text-red-400 text-lg">{error}</p>
-          <button className="text-indigo-400 underline" onClick={() => navigate('/home')}>
-            Back to Home
-          </button>
+      <div data-surface="stage" className="min-h-screen">
+        <div className="min-h-screen flex items-center justify-center p-4">
+          <div className="text-center space-y-4">
+            <p className="text-heading-3 text-danger-fg">{error}</p>
+            <Button variant="secondary" size="xl" onClick={() => navigate('/home')}>
+              Back to Home
+            </Button>
+          </div>
         </div>
+        <div className="fixed top-4 right-4 z-40"><ThemeToggle /></div>
       </div>
     );
   }
@@ -229,16 +235,19 @@ export default function GameLayout() {
     <GameContext.Provider
       value={{ phase, roomCode: code, gameTitle, players, playerCount, currentQuestion, answeredCount, allAnswered, answerPhaseEnded, questionLocked, lockedTimerSeconds, questionResults, gameOver, autoAdvance, setAutoAdvance, emitAdvance, emitLockQuestion }}
     >
-      <Outlet />
+      <div data-surface="stage" className="min-h-screen">
+        <Outlet />
 
-      {/* Persistent join panel — always visible in the bottom-right corner */}
-      <div className="fixed bottom-4 right-4 flex flex-col items-center gap-2 bg-slate-900/90 border border-slate-700 rounded-2xl p-3 shadow-xl backdrop-blur-sm">
-        <div className="bg-white rounded-lg p-1.5">
-          <QRCodeSVG value={playerJoinUrl} size={96} />
-        </div>
-        <div className="text-center">
-          <p className="text-slate-500 text-[10px] uppercase tracking-widest leading-none mb-0.5">Room Code</p>
-          <p className="text-white font-mono font-black tracking-widest text-lg leading-none">{code}</p>
+        {/* Persistent join panel — always visible in the bottom-right corner */}
+        <div className="fixed bottom-4 right-4 flex flex-col items-center gap-2 bg-surface border border-border rounded-xl p-3 shadow-2">
+          <div className="bg-qr-plate rounded-md p-1.5">
+            <QRCodeSVG value={playerJoinUrl} size={96} />
+          </div>
+          <div className="text-center">
+            <p className="text-eyebrow uppercase text-fg-muted leading-none mb-1">Room Code</p>
+            <p className="text-heading-3 font-mono font-black tracking-widest text-fg leading-none">{code}</p>
+          </div>
+          <ThemeToggle />
         </div>
       </div>
     </GameContext.Provider>

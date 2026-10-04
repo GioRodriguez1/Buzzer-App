@@ -5,6 +5,8 @@ import { api } from '../lib/api';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardHeader } from '../components/ui/card';
 import { Input } from '../components/ui/input';
+import { Select } from '../components/ui/select';
+import { Textarea } from '../components/ui/textarea';
 
 interface Course {
   id: number;
@@ -145,11 +147,11 @@ export default function GamesPage() {
   }
 
   return (
-    <div className="p-8 max-w-4xl">
+    <div className="p-6 pt-16 max-w-4xl">
       <div className="flex items-center justify-between mb-6">
-        <h2 className="text-2xl font-bold text-slate-100">Games</h2>
+        <h2 className="text-heading-2 text-fg">Games</h2>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => setShowImportForm(!showImportForm)}>
+          <Button variant="secondary" size="sm" onClick={() => setShowImportForm(!showImportForm)}>
             <Upload size={14} className="mr-1" /> Import JSON
           </Button>
           <Button size="sm" onClick={() => setShowForm(!showForm)}>
@@ -158,24 +160,23 @@ export default function GamesPage() {
         </div>
       </div>
 
-      {error && <p className="text-red-400 mb-4 text-sm">{error}</p>}
+      {error && <p className="text-danger-fg text-sm bg-danger-subtle rounded-md px-3 py-2 mb-4">{error}</p>}
 
       {showImportForm && (
         <Card className="mb-6">
-          <CardHeader><h3 className="text-lg font-semibold text-slate-100">Import Game JSON</h3></CardHeader>
+          <CardHeader><h3 className="text-heading-3 text-fg">Import Game JSON</h3></CardHeader>
           <CardContent className="space-y-3">
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Course</label>
-              <select
+              <label className="block text-xs text-fg-muted mb-1">Course</label>
+              <Select
                 value={importCourseId}
                 onChange={(e) => setImportCourseId(e.target.value ? Number(e.target.value) : '')}
-                className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
                 <option value="">Select a course…</option>
                 {courses.map((c) => (
                   <option key={c.id} value={c.id}>{c.name} — {c.semester}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <input ref={fileRef} type="file" accept=".json" className="hidden" onChange={handleImport} />
             <div className="flex gap-3">
@@ -196,33 +197,32 @@ export default function GamesPage() {
 
       {showForm && (
         <Card className="mb-6">
-          <CardHeader><h3 className="text-lg font-semibold text-slate-100">Create Game</h3></CardHeader>
+          <CardHeader><h3 className="text-heading-3 text-fg">Create Game</h3></CardHeader>
           <CardContent>
             <form onSubmit={handleCreate} className="space-y-3">
               <Input placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} required />
-              <textarea
+              <Textarea
                 placeholder="Description (optional)"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent resize-none"
+                className="resize-none"
                 rows={3}
               />
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Course</label>
-                <select
+                <label className="block text-xs text-fg-muted mb-1">Course</label>
+                <Select
                   value={courseId}
                   onChange={(e) => setCourseId(e.target.value ? Number(e.target.value) : '')}
                   required
-                  className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
                   <option value="">Select a course…</option>
                   {courses.map((c) => (
                     <option key={c.id} value={c.id}>{c.name} — {c.semester}</option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Max players</label>
+                <label className="block text-xs text-fg-muted mb-1">Max players</label>
                 <Input
                   type="number"
                   value={maxPlayers}
@@ -242,33 +242,32 @@ export default function GamesPage() {
 
       {editingGame && (
         <Card className="mb-6">
-          <CardHeader><h3 className="text-lg font-semibold text-slate-100">Edit Game</h3></CardHeader>
+          <CardHeader><h3 className="text-heading-3 text-fg">Edit Game</h3></CardHeader>
           <CardContent>
             <form onSubmit={handleEdit} className="space-y-3">
               <Input placeholder="Title" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} required />
-              <textarea
+              <Textarea
                 placeholder="Description (optional)"
                 value={editDescription}
                 onChange={(e) => setEditDescription(e.target.value)}
-                className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent resize-none"
+                className="resize-none"
                 rows={3}
               />
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Course</label>
-                <select
+                <label className="block text-xs text-fg-muted mb-1">Course</label>
+                <Select
                   value={editCourseId}
                   onChange={(e) => setEditCourseId(e.target.value ? Number(e.target.value) : '')}
                   required
-                  className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
                   <option value="">Select a course…</option>
                   {courses.map((c) => (
                     <option key={c.id} value={c.id}>{c.name} — {c.semester}</option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Max players</label>
+                <label className="block text-xs text-fg-muted mb-1">Max players</label>
                 <Input
                   type="number"
                   value={editMaxPlayers}
@@ -287,28 +286,28 @@ export default function GamesPage() {
       )}
 
       {loading ? (
-        <p className="text-slate-400">Loading…</p>
+        <p className="text-fg-muted">Loading…</p>
       ) : games.length === 0 ? (
-        <p className="text-slate-400">No games yet.</p>
+        <p className="text-fg-muted">No games yet.</p>
       ) : (
         <div className="space-y-3">
           {games.map((g) => (
-            <Card key={g.id} className="flex items-center justify-between px-6 py-4">
+            <Card key={g.id} className="flex items-center justify-between bg-surface border border-border rounded-md px-4 py-3 hover:bg-surface-sunken">
               <div>
-                <p className="font-semibold text-slate-100">{g.title}</p>
-                {g.description && <p className="text-slate-400 text-sm mt-0.5 line-clamp-1">{g.description}</p>}
-                <p className="text-slate-500 text-xs mt-0.5">Max {g.max_players} players</p>
+                <p className="font-semibold text-fg">{g.title}</p>
+                {g.description && <p className="text-fg-muted text-sm mt-0.5 line-clamp-1">{g.description}</p>}
+                <p className="text-fg-muted text-xs mt-0.5">Max {g.max_players} players</p>
               </div>
               <div className="flex gap-2">
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
                   onClick={() => startEdit(g)}
                 >
                   <Pencil size={14} />
                 </Button>
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
                   onClick={() => navigate(`/games/${g.id}/questions`)}
                 >
