@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { cn } from '../../lib/utils';
 
 interface TimerBarProps {
   totalSeconds: number;
@@ -39,20 +40,31 @@ export function TimerBar({ totalSeconds, paused = false }: TimerBarProps) {
   const fraction = Math.max(0, Math.min(1, timeLeft / totalSeconds));
   const displaySeconds = Math.ceil(timeLeft);
 
+  // Complete literal class strings only (Tailwind static-class rule).
   const barColor =
-    fraction > 0.6 ? 'bg-green-500' :
-    fraction > 0.3 ? 'bg-yellow-400' :
-    'bg-red-500';
+    fraction > 0.6 ? 'bg-success-solid' :
+    fraction > 0.3 ? 'bg-warning-solid' :
+    'bg-danger-solid';
+  const urgent = displaySeconds <= 5;
 
   return (
-    <div className="w-full flex items-center gap-3">
-      <div className="flex-1 h-4 bg-slate-700 rounded-full overflow-hidden">
+    <div
+      className="w-full flex items-center gap-3"
+      role="timer"
+      aria-label={`${displaySeconds} seconds left`}
+    >
+      <div className="flex-1 h-4 bg-surface-sunken rounded-full overflow-hidden">
         <div
-          className={`h-full rounded-full transition-[width] duration-100 ease-linear ${barColor}`}
+          className={cn('h-full rounded-full transition-[width] duration-100 ease-linear', barColor)}
           style={{ width: `${fraction * 100}%` }}
         />
       </div>
-      <span className="text-slate-300 font-mono text-sm font-semibold w-8 text-right tabular-nums shrink-0">
+      <span
+        className={cn(
+          'text-fg-secondary tabular-nums text-body font-semibold w-10 text-right shrink-0',
+          urgent && 'font-bold motion-safe:animate-pulse'
+        )}
+      >
         {displaySeconds}s
       </span>
     </div>

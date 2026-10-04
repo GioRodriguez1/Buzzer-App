@@ -1,27 +1,36 @@
 import { cn } from '../../lib/utils';
 
-interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'default' | 'outline' | 'ghost' | 'destructive';
-  size?: 'sm' | 'md' | 'lg';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'destructive';
+export type ButtonSize = 'sm' | 'md' | 'lg' | 'xl';
+
+// Complete literal class strings only: Tailwind never generates a class built from pieces.
+const BASE =
+  'inline-flex items-center justify-center gap-2 rounded-md font-medium transition-colors disabled:bg-surface-sunken disabled:text-fg-disabled disabled:pointer-events-none aria-disabled:bg-surface-sunken aria-disabled:text-fg-disabled aria-disabled:pointer-events-none';
+
+const VARIANTS: Record<ButtonVariant, string> = {
+  primary: 'bg-primary text-on-primary hover:bg-primary-hover',
+  secondary: 'bg-surface text-fg border border-border-strong hover:bg-surface-sunken',
+  ghost: 'text-fg-secondary hover:bg-surface-sunken hover:text-fg',
+  destructive: 'bg-danger-solid text-on-danger hover:opacity-90',
+};
+
+const SIZES: Record<ButtonSize, string> = {
+  sm: 'h-8 px-3 text-sm',
+  md: 'h-10 px-4',
+  lg: 'h-12 px-6 text-lg',
+  xl: 'h-14 px-8 text-xl',
+};
+
+/** Button styling as a class string, so links that look like buttons stay `<a>` elements. */
+export function buttonClasses({ variant = 'primary', size = 'md' }: { variant?: ButtonVariant; size?: ButtonSize } = {}): string {
+  return cn(BASE, VARIANTS[variant], SIZES[size]);
 }
 
-export function Button({ className, variant = 'default', size = 'md', ...props }: ButtonProps) {
-  return (
-    <button
-      className={cn(
-        'inline-flex items-center justify-center rounded-lg font-semibold transition-colors',
-        'focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-900',
-        'disabled:opacity-50 disabled:pointer-events-none',
-        variant === 'default' && 'bg-indigo-600 text-white hover:bg-indigo-500 focus:ring-indigo-500',
-        variant === 'outline' && 'border border-slate-600 text-slate-200 hover:bg-slate-700 focus:ring-slate-500',
-        variant === 'ghost' && 'text-slate-300 hover:bg-slate-700 hover:text-slate-100',
-        variant === 'destructive' && 'bg-red-600 text-white hover:bg-red-500 focus:ring-red-500',
-        size === 'sm' && 'px-3 py-1.5 text-sm',
-        size === 'md' && 'px-4 py-2 text-base',
-        size === 'lg' && 'px-6 py-3 text-lg',
-        className
-      )}
-      {...props}
-    />
-  );
+interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+}
+
+export function Button({ className, variant, size, ...props }: ButtonProps) {
+  return <button className={cn(buttonClasses({ variant, size }), className)} {...props} />;
 }
