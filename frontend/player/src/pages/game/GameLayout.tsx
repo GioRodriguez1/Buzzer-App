@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Outlet, useNavigate, useParams } from 'react-router-dom';
 import { isTokenExpired } from '../../lib/utils';
+import { Button } from '../../components/ui/button';
+import { ThemeToggle } from '../../components/ui/ThemeToggle';
 import { io, Socket } from 'socket.io-client';
 import type {
   AnswerResultPayload,
@@ -177,15 +179,20 @@ export default function GameLayout() {
     socketRef.current?.emit('submit_answer', { question_id: questionId, answer_data: answerData, answer_time_ms: answerTimeMs });
   }
 
+  // Every render path stays inside one data-surface="stage" wrapper, with the toggle as its
+  // last child so it draws with stage tokens.
   if (error && phase !== 'gameover') {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4">
-        <div className="text-center space-y-4">
-          <p className="text-red-400 text-lg">{error}</p>
-          <button className="text-indigo-400 underline" onClick={() => navigate('/join')}>
-            Back to Join
-          </button>
+      <div data-surface="stage" className="min-h-screen">
+        <div className="min-h-screen flex items-center justify-center p-4 pt-16">
+          <div className="text-center space-y-4">
+            <p className="text-title text-danger-fg">{error}</p>
+            <Button variant="secondary" onClick={() => navigate('/join')}>
+              Back to Join
+            </Button>
+          </div>
         </div>
+        <div className="fixed top-3 right-3 z-40"><ThemeToggle /></div>
       </div>
     );
   }
@@ -194,12 +201,15 @@ export default function GameLayout() {
     <GameContext.Provider
       value={{ phase, gameStatus, roomCode: code, playerCount, hostDisconnected, currentQuestion, questionLocked, lastAnswerData, answerResult, questionResults, gameOver, emitAnswer }}
     >
-      {hostDisconnected && phase !== 'gameover' && (
-        <div className="fixed top-0 inset-x-0 bg-yellow-600/90 text-yellow-100 text-center py-2 text-sm z-50">
-          Host disconnected — waiting for them to reconnect…
-        </div>
-      )}
-      <Outlet />
+      <div data-surface="stage" className="min-h-screen">
+        {hostDisconnected && phase !== 'gameover' && (
+          <div className="fixed top-0 inset-x-0 bg-warning-solid text-on-warning text-body-sm font-semibold text-center py-2 z-50">
+            Host disconnected — waiting for them to reconnect…
+          </div>
+        )}
+        <Outlet />
+        <div className="fixed top-3 right-3 z-40"><ThemeToggle /></div>
+      </div>
     </GameContext.Provider>
   );
 }

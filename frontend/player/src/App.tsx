@@ -1,4 +1,5 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useMatch } from 'react-router-dom';
+import { ThemeToggle } from './components/ui/ThemeToggle';
 import JoinPage from './pages/JoinPage';
 import LoginPage from './pages/LoginPage';
 import NamePage from './pages/NamePage';
@@ -8,6 +9,14 @@ import QuestionPage from './pages/game/QuestionPage';
 import FeedbackPage from './pages/game/FeedbackPage';
 import ResultsPage from './pages/game/ResultsPage';
 import GameOverPage from './pages/game/GameOverPage';
+
+// Paper routes get a fixed top-right toggle. On /game/* GameLayout renders its own toggle
+// inside the stage wrapper, so it draws with stage tokens instead of paper ones.
+function PaperThemeToggle() {
+  const onStage = useMatch('/game/:code/*');
+  if (onStage) return null;
+  return <div className="fixed top-3 right-3 z-40"><ThemeToggle /></div>;
+}
 
 export default function App() {
   return (
@@ -25,6 +34,7 @@ export default function App() {
         </Route>
         <Route path="*" element={<Navigate to="/join" replace />} />
       </Routes>
+      <PaperThemeToggle />
     </BrowserRouter>
   );
 }

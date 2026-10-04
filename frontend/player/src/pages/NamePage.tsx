@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../lib/api';
-import { isTokenExpired } from '../lib/utils';
-import { Button } from '../components/ui/button';
+import { cn, isTokenExpired } from '../lib/utils';
+import { Button, buttonClasses } from '../components/ui/button';
+import { segmentedOption, segmentedTrack } from '../components/ui/segmented';
 import { Input } from '../components/ui/input';
 import { Card, CardContent, CardHeader } from '../components/ui/card';
 
@@ -64,33 +65,27 @@ export default function NamePage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
+    <div className="min-h-screen flex items-center justify-center p-4 pt-16">
+      <Card elevated className="w-full max-w-sm">
         <CardHeader>
-          <h1 className="text-xl font-bold text-slate-100 text-center">Join Room {code}</h1>
+          <h1 className="text-heading-3 text-fg text-center">Join Room {code}</h1>
 
           {/* Mode toggle — hidden when already authenticated */}
           {!isAuthenticated && (
-            <div className="flex mt-3 bg-slate-700/50 rounded-xl p-1 gap-1">
+            <div className={cn(segmentedTrack, 'mt-3')}>
               <button
                 type="button"
                 onClick={() => { setMode('guest'); setError(''); }}
-                className={`flex-1 py-2 rounded-lg text-sm font-medium transition-colors ${
-                  mode === 'guest'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
+                aria-pressed={mode === 'guest'}
+                className={segmentedOption(mode === 'guest')}
               >
                 Join as Guest
               </button>
               <button
                 type="button"
                 onClick={() => { setMode('netid'); setError(''); }}
-                className={`flex-1 py-2 rounded-lg text-sm font-medium transition-colors ${
-                  mode === 'netid' || mode === 'local'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
+                aria-pressed={mode === 'netid' || mode === 'local'}
+                className={segmentedOption(mode === 'netid' || mode === 'local')}
               >
                 Sign In
               </button>
@@ -102,7 +97,7 @@ export default function NamePage() {
           {mode === 'guest' && (
             <form onSubmit={handleGuest} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-slate-300 mb-1">Display Name</label>
+                <label className="block text-sm font-medium text-fg-secondary mb-1">Display Name</label>
                 <Input
                   type="text"
                   value={displayName}
@@ -114,7 +109,7 @@ export default function NamePage() {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-300 mb-1">Email</label>
+                <label className="block text-sm font-medium text-fg-secondary mb-1">Email</label>
                 <Input
                   type="email"
                   value={email}
@@ -123,7 +118,7 @@ export default function NamePage() {
                   required
                 />
               </div>
-              {error && <p className="text-red-400 text-sm text-center">{error}</p>}
+              {error && <p className="text-danger-fg text-sm text-center bg-danger-subtle rounded-md px-3 py-2">{error}</p>}
               <Button
                 type="submit"
                 className="w-full"
@@ -151,20 +146,21 @@ export default function NamePage() {
                 <a
                   href="/api/auth/oauth2-callback?redirect_to=/player/login"
                   onClick={() => sessionStorage.setItem('joinRoomCode', code)}
-                  className="flex items-center justify-center w-full py-3 px-4 rounded-lg font-medium bg-indigo-600 hover:bg-indigo-500 text-white transition-colors"
+                  className={cn(buttonClasses({ variant: 'primary', size: 'lg' }), 'w-full')}
                 >
                   Sign in with UW NetID
                 </a>
               )}
-              {error && <p className="text-red-400 text-sm text-center">{error}</p>}
+              {error && <p className="text-danger-fg text-sm text-center bg-danger-subtle rounded-md px-3 py-2">{error}</p>}
               {!isAuthenticated && (
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  className="w-full"
                   onClick={() => { setMode('local'); setError(''); }}
-                  className="w-full text-slate-500 text-sm hover:text-slate-300 transition-colors"
                 >
                   Use local account instead
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -188,7 +184,7 @@ export default function NamePage() {
                 autoComplete="current-password"
                 required
               />
-              {error && <p className="text-red-400 text-sm text-center">{error}</p>}
+              {error && <p className="text-danger-fg text-sm text-center bg-danger-subtle rounded-md px-3 py-2">{error}</p>}
               <Button
                 type="submit"
                 className="w-full"
@@ -197,23 +193,25 @@ export default function NamePage() {
               >
                 {loading ? 'Signing in…' : 'Sign In & Join'}
               </Button>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                className="w-full"
                 onClick={() => { setMode('netid'); setError(''); }}
-                className="w-full text-slate-500 text-sm hover:text-slate-300 transition-colors"
               >
                 ← Back to NetID sign in
-              </button>
+              </Button>
             </form>
           )}
 
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            className="w-full mt-3"
             onClick={() => navigate('/join')}
-            className="w-full mt-3 text-slate-500 text-sm hover:text-slate-300 transition-colors"
           >
             ← Different room code
-          </button>
+          </Button>
         </CardContent>
       </Card>
     </div>

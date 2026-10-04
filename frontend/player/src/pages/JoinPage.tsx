@@ -40,11 +40,11 @@ export default function JoinPage() {
   }, []);
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
+    <div className="min-h-screen flex items-center justify-center p-4 pt-16">
+      <Card elevated className="w-full max-w-sm">
         <CardHeader>
-          <h1 className="text-2xl font-bold text-slate-100 text-center">Buzzer</h1>
-          <p className="text-slate-400 text-sm text-center mt-1">Enter your room code to join</p>
+          <h1 className="text-heading-2 text-fg text-center">Buzzer</h1>
+          <p className="text-fg-muted text-sm text-center mt-1">Enter your room code to join</p>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleJoin} className="space-y-4">
@@ -54,12 +54,12 @@ export default function JoinPage() {
               onChange={e => setRoomCode(e.target.value.toUpperCase())}
               placeholder="XXXXXX"
               maxLength={6}
-              className="text-center text-3xl font-mono tracking-widest uppercase"
+              className="text-center text-heading-2 font-mono tracking-widest uppercase"
               autoCapitalize="characters"
               autoComplete="off"
               autoFocus
             />
-            {error && <p className="text-red-400 text-sm text-center">{error}</p>}
+            {error && <p className="text-danger-fg text-sm text-center bg-danger-subtle rounded-md px-3 py-2">{error}</p>}
             <Button type="submit" className="w-full" size="lg" disabled={loading || roomCode.length < 6}>
               {loading ? 'Checking…' : 'Join Game'}
             </Button>
