@@ -789,7 +789,10 @@ below still apply.
     - **Info region** (`flex-1 min-h-0 flex flex-col items-center gap-3 px-8 pt-20 pb-4 lg:px-44
       lg:pt-6`; `lg:px-44` is the corner-panel gutter, `pt-20` clears the compact pill below
       `lg`, R14). Rows, top to bottom, all `shrink-0` except the prompt area:
-      1. meta line; 2. `TimerBar`;
+      1. meta line — wraps (R20): `flex flex-wrap items-center justify-center gap-x-3 gap-y-1
+         text-center`, each label a `whitespace-nowrap` unit carrying its own leading `·`
+         separator (`aria-hidden`), so a long line (e.g. fill-in "Up to 2 typos allowed") breaks
+         between labels and stays inside the `lg:px-44` corner-card gutter; 2. `TimerBar`;
       3. **prompt area** `flex-1 min-h-0 w-full max-w-7xl flex flex-col items-center gap-3
          overflow-y-auto`: the prompt text (`shrink-0 text-center text-stage-question`, R13) and
          the **media**;
@@ -806,14 +809,29 @@ below still apply.
       child of the prompt area, and the prompt area scrolls internally only in the extreme case of
       a prompt so long that the image would drop below `20vh`. Media and prompt text keep the
       existing hide-on-lock behaviour.
-    - **Answer region** (`shrink-0`, `h-[33vh]` for up to 4 options, `h-[42vh]` for 5–8; R18,
-      was 25 / 38 vh): `grid grid-cols-2 auto-rows-fr gap-4 px-6 pt-4 pb-6 border-t border-border`
-      (R13 hairline). Tiles are `div`s that stretch to fill their cells. Tile:
-      `cn(ANSWER_TILE_BASE, answerTileColor(i))` plus `flex items-center gap-6 px-8 py-3 min-h-0
-      overflow-hidden`; letter `text-display-2 font-black` (`text-heading-1` for 5–8 options);
-      option text `line-clamp-2` at `text-heading-1` (`text-heading-2` for 5–8); image options
-      `max-h-[12vh]` on a `bg-qr-plate` plate. True/False tiles `TRUE_TILE` / `FALSE_TILE`, ✓
-      "True" / ✗ "False" at `text-display-1`. At 1920×1080 a 2×2 tile is about 150px tall.
+    - **Answer region** (`shrink-0`; `grid grid-cols-2 auto-rows-fr gap-4 px-6 pt-4 pb-6
+      border-t border-border`, R13 hairline). Tiles are `div`s that stretch to fill their cells:
+      `cn(ANSWER_TILE_BASE, answerTileColor(i))` plus `flex items-center gap-4 px-6 py-2 min-h-0
+      overflow-hidden`. True/False tiles `TRUE_TILE` / `FALSE_TILE`, ✓ "True" / ✗ "False" at
+      `text-display-1`.
+    - **Answer text never clips (R20).** Sizes come from one constant table keyed by the number
+      of grid rows (`ceil(options / 2)`, 1–2 rows use the first entry, more than 4 use the last),
+      every class a complete literal string. Text size scales with the viewport *height* (the
+      tile height is a fixed share of it), and the line count is chosen so that many lines
+      always fit the tile at the 20px floor, so answers wrap instead of being cut mid-line:
+
+      | Rows (options) | Region | Letter | Answer text | Image option cap |
+      |---|---|---|---|---|
+      | ≤2 (2–4) | `h-[33vh]` | `text-[clamp(2.5rem,5vh,3.375rem)]` | `text-[clamp(1.25rem,min(2vw,calc(4.6vh_-_0.8rem)),2.5rem)] leading-[1.15] line-clamp-3` | `max-h-[calc(16.5vh_-_3.25rem)]` |
+      | 3 (5–6) | `h-[42vh]` | `text-heading-1` | `text-[clamp(1.25rem,min(1.7vw,calc(3.6vh_-_0.5rem)),2rem)] leading-[1.15] line-clamp-2` | `max-h-[calc(14vh_-_3rem)]` |
+      | 4 (7–8) | `h-[50vh]` (was 42vh) | `text-heading-1` | `text-[clamp(1.25rem,min(1.5vw,calc(3vh_-_0.5rem)),1.75rem)] leading-[1.15] line-clamp-2` | `max-h-[calc(12.5vh_-_2.875rem)]` |
+
+      The answer `<span>` also has `min-w-0` so long words wrap inside the tile. Computed
+      (Inter ≈0.52 em per character): 4-option tiles hold ≈109–146 characters at 1920×1080,
+      1280×800, 1280×720 and 1024×768 (longest sample answer: 102); 5–6-option tiles ≈74–103
+      (longest sample: 71); 7–8 ≈74–130. The image cap equals the tile's inner height minus the
+      plate padding, so image options fit too (they are not enlarged). `line-clamp` remains as a
+      last-resort ellipsis only for answers longer than these capacities.
   - Prompt uses `text-stage-question text-fg`.
   - Meta line goes `text-sm` → `text-xl text-fg-muted`; separator dots `text-fg-muted`, not slate-600.
   - Answered count `text-heading-2`.
@@ -1147,7 +1165,7 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
 - The expected result for the §4 values is in §4 (90 pairs since R5, 0 failures). Commit the output as
   `docs/ui/contrast-report.md`.
 
-**Shot list:** manual capture by the user. PNG, browser at 100% zoom.
+**Shot list (13 canonical screens):** PNG, browser at 100% zoom. "Before" shots were captured manually by the user; "after" shots were captured at the exact viewports below (1× scale) from the nginx build, in light and dark.
 
 | File stem | App / screen | Viewport |
 |---|---|---|
@@ -1158,6 +1176,7 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
 | `host-home` | Host `/home` | 1920×1080 |
 | `host-lobby` | lobby with QR and a few players | 1920×1080 |
 | `host-question` | question with a prompt image | 1920×1080 |
+| `host-question-click-region` | click_region question with its image large on the projector (R18; after only, no "before") | 1920×1080 |
 | `host-results-click-region` | results heatmap with legend | 1920×1080 |
 | `host-question-editor` | editor with a click_region question open | 1920×1080 |
 | `admin-sessions` | `/sessions` | 1440×900 |
@@ -1253,7 +1272,10 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
       ✓ and the ring. `diff host/src/components/ui/answerTiles.ts player/src/components/ui/answerTiles.ts`
       prints nothing.
 - [ ] Host question layout (R8, R13, R18) at 1920×1080, both themes: answers are a full-width 2×2
-      grid in roughly the bottom third, tiles filling their cells, separated by a hairline; question, image, timer, count and
+      grid in roughly the bottom third, tiles filling their cells, separated by a hairline.
+      Answer text (R20) wraps inside its tile with no clipped lines at 1920×1080, 1280×800,
+      1280×720 and 1024×768, including the 102-character sample answer in
+      `ai_dev_with_claude_code.json`; the meta line wraps without reaching the corner card; question, image, timer, count and
       buttons fit above it with no page scroll. Repeat with a ~250-character question plus a tall
       prompt image, and with a 6-option question: the image shrinks, nothing overlaps the answer
       grid, and the question text is at least 28px. Image questions (R18): the prompt image fills
@@ -1535,3 +1557,10 @@ Fourth round of manual testing (2026-10-04), decided by the user.
 | Finding | Problem | Resolution (section) |
 |---|---|---|
 | R19 | The user wants the answered count and "Answers locked" status above the Lock/Unlock and Show Results buttons, never beside them. | Status block is `flex flex-col items-center gap-3` at every width; it no longer wraps into a row. The media keeps the rest of R18's space. (§7.) |
+
+## Revision log (mean review fixes, R20)
+
+| Finding | Problem | Resolution (section) |
+|---|---|---|
+| R20 (review #3) | Host answer text was a fixed 40px, 2-line clamp in a tile whose height is a share of the viewport: at 1280×800, 1280×720 and 1024×768 a 2-line answer was clipped mid-line, and a 102-character sample answer was truncated even at 1080p. With letter-only Player tiles, the answer was then readable nowhere. | Row-count size table: viewport-height-scaled answer text, line count guaranteed to fit at the 20px floor, tighter tile padding, `min-w-0`; image options capped to the tile's inner height; 7–8-option region 50vh. (§7 table, Verification.) |
+| R20 (review #4) | The Host meta line could not wrap and could run into the corner-card gutter at 1024–1279px. | Wrapping meta line with `whitespace-nowrap` label units. (§7.) |

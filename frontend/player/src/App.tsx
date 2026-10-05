@@ -10,11 +10,11 @@ import FeedbackPage from './pages/game/FeedbackPage';
 import ResultsPage from './pages/game/ResultsPage';
 import GameOverPage from './pages/game/GameOverPage';
 
-// Paper routes get a fixed top-right toggle. On /game/* GameLayout renders its own toggle
-// inside the stage wrapper, so it draws with stage tokens instead of paper ones.
+// Every route except /game/* gets this fixed top-right toggle. On /game/* GameLayout renders the
+// same toggle as the last child of its wrapper div, so there is exactly one per route.
 function PaperThemeToggle() {
-  const onStage = useMatch('/game/:code/*');
-  if (onStage) return null;
+  const onGameRoute = useMatch('/game/:code/*');
+  if (onGameRoute) return null;
   return <div className="fixed top-3 right-3 z-40"><ThemeToggle /></div>;
 }
 

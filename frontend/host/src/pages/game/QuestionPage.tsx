@@ -7,11 +7,36 @@ import { ANSWER_TILE_BASE, FALSE_TILE, TRUE_TILE, answerLetter, answerTileColor 
 import { cn } from '../../lib/utils';
 import type { OptionItem } from '../../types/game';
 
+// Answer-tile sizes keyed by the number of grid rows (T9 R20). The tile height is a fixed share
+// of the viewport, so text scales with the viewport height and each line count always fits the
+// tile at the 20px floor: answers wrap instead of being cut mid-line. Complete literal strings
+// only (Tailwind never generates a class built from pieces).
+const TILE_SIZES = {
+  2: {
+    region: 'h-[33vh]',
+    letter: 'text-[clamp(2.5rem,5vh,3.375rem)]',
+    text: 'text-[clamp(1.25rem,min(2vw,calc(4.6vh_-_0.8rem)),2.5rem)] leading-[1.15] line-clamp-3',
+    image: 'max-h-[calc(16.5vh_-_3.25rem)]',
+  },
+  3: {
+    region: 'h-[42vh]',
+    letter: 'text-heading-1',
+    text: 'text-[clamp(1.25rem,min(1.7vw,calc(3.6vh_-_0.5rem)),2rem)] leading-[1.15] line-clamp-2',
+    image: 'max-h-[calc(14vh_-_3rem)]',
+  },
+  4: {
+    region: 'h-[50vh]',
+    letter: 'text-heading-1',
+    text: 'text-[clamp(1.25rem,min(1.5vw,calc(3vh_-_0.5rem)),1.75rem)] leading-[1.15] line-clamp-2',
+    image: 'max-h-[calc(12.5vh_-_2.875rem)]',
+  },
+} as const;
+
 // One answer option on a projected tile: its text, or its image on a light plate (T8 shapes,
 // including a plain string saved before T8). Per-file helper, like ResultsPage's OptionBarContent.
-function TileOptionContent({ opt, textSize }: { opt: OptionItem; textSize: string }) {
+function TileOptionContent({ opt, textClass, imageClass }: { opt: OptionItem; textClass: string; imageClass: string }) {
   const [failed, setFailed] = useState(false);
-  if (typeof opt === 'string') return <span className={cn(textSize, 'line-clamp-2')}>{opt}</span>;
+  if (typeof opt === 'string') return <span className={cn('min-w-0', textClass)}>{opt}</span>;
   if (opt.type === 'image') {
     if (failed) return <span className="text-xl italic">Image failed to load</span>;
     return (
@@ -20,12 +45,12 @@ function TileOptionContent({ opt, textSize }: { opt: OptionItem; textSize: strin
           src={`data:${opt.contentType};base64,${opt.data}`}
           onError={() => setFailed(true)}
           alt=""
-          className="max-h-[12vh] max-w-full object-contain"
+          className={cn('max-w-full object-contain', imageClass)}
         />
       </span>
     );
   }
-  return <span className={cn(textSize, 'line-clamp-2')}>{opt.value}</span>;
+  return <span className={cn('min-w-0', textClass)}>{opt.value}</span>;
 }
 
 export default function QuestionPage() {
@@ -72,24 +97,26 @@ export default function QuestionPage() {
   const hasAnswerGrid = isTrueFalse
     || ((currentQuestion.type === 'multiple_choice' || currentQuestion.type === 'multi_select') && options.length > 0);
 
+  // Wraps between labels at narrower widths (T9 R20); each label carries its own separator dot
+  // and never breaks internally, so it stays inside the corner-card gutter.
   const metaLine = (
-    <div className="flex items-center gap-3 text-xl uppercase tracking-wider">
-      <span className="text-fg-muted">
+    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-xl uppercase tracking-wider">
+      <span className="text-fg-muted whitespace-nowrap">
         Question {currentQuestion.questionNumber} of {currentQuestion.totalQuestions}
       </span>
-      <span className="text-fg-muted">·</span>
-      <span className="text-fg-muted">{typeLabel[currentQuestion.type] ?? currentQuestion.type}</span>
-      <span className="text-fg-muted">·</span>
-      <span className={currentQuestion.gradingType === 'COMPLETENESS' ? 'text-warning-fg' : 'text-link'}>
-        {currentQuestion.gradingType === 'COMPLETENESS' ? 'Participation' : 'Accuracy'}
+      <span className="text-fg-muted whitespace-nowrap">
+        <span aria-hidden="true">· </span>{typeLabel[currentQuestion.type] ?? currentQuestion.type}
+      </span>
+      <span className="whitespace-nowrap">
+        <span className="text-fg-muted" aria-hidden="true">· </span>
+        <span className={currentQuestion.gradingType === 'COMPLETENESS' ? 'text-warning-fg' : 'text-link'}>
+          {currentQuestion.gradingType === 'COMPLETENESS' ? 'Participation' : 'Accuracy'}
+        </span>
       </span>
       {currentQuestion.type === 'fill_in_the_blank' && currentQuestion.gradingType === 'ACCURACY' && (
-        <>
-          <span className="text-fg-muted">·</span>
-          <span className="text-fg-muted normal-case">
-            {editDistanceLabel(currentQuestion.editDistance ?? 0)}
-          </span>
-        </>
+        <span className="text-fg-muted whitespace-nowrap normal-case">
+          <span aria-hidden="true">· </span>{editDistanceLabel(currentQuestion.editDistance ?? 0)}
+        </span>
       )}
     </div>
   );
@@ -158,10 +185,9 @@ export default function QuestionPage() {
     </div>
   );
 
-  // More than four options need more rows, so the grid gets more height and smaller text.
-  const manyOptions = options.length > 4;
-  const tileLetter = manyOptions ? 'text-heading-1' : 'text-display-2';
-  const tileText = manyOptions ? 'text-heading-2' : 'text-heading-1';
+  // More options need more rows, so the grid gets more height and smaller text (T9 R20).
+  const rows = Math.ceil(options.length / 2);
+  const tileSize = rows <= 2 ? TILE_SIZES[2] : rows === 3 ? TILE_SIZES[3] : TILE_SIZES[4];
 
   return (
     <div className="h-screen flex flex-col">
@@ -177,7 +203,7 @@ export default function QuestionPage() {
       {/* Answer region: full-width coloured 2-column grid along the bottom third (T9 R8, R18),
           set apart by a hairline (R13). Tiles stretch to fill their cells. */}
       {hasAnswerGrid && (
-        <div className={cn('shrink-0 grid grid-cols-2 auto-rows-fr gap-4 px-6 pt-4 pb-6 border-t border-border', manyOptions ? 'h-[42vh]' : 'h-[33vh]')}>
+        <div className={cn('shrink-0 grid grid-cols-2 auto-rows-fr gap-4 px-6 pt-4 pb-6 border-t border-border', tileSize.region)}>
           {isTrueFalse ? (
             <>
               <div className={cn(ANSWER_TILE_BASE, TRUE_TILE, 'flex items-center justify-center gap-4 text-display-1 min-h-0')}>
@@ -191,10 +217,10 @@ export default function QuestionPage() {
             options.map((opt, i) => (
               <div
                 key={i}
-                className={cn(ANSWER_TILE_BASE, answerTileColor(i), 'flex items-center gap-6 px-8 py-3 min-h-0 overflow-hidden')}
+                className={cn(ANSWER_TILE_BASE, answerTileColor(i), 'flex items-center gap-4 px-6 py-2 min-h-0 overflow-hidden')}
               >
-                <span className={cn(tileLetter, 'font-black shrink-0')}>{answerLetter(i)}</span>
-                <TileOptionContent opt={opt} textSize={tileText} />
+                <span className={cn(tileSize.letter, 'font-black shrink-0')}>{answerLetter(i)}</span>
+                <TileOptionContent opt={opt} textClass={tileSize.text} imageClass={tileSize.image} />
               </div>
             ))
           )}

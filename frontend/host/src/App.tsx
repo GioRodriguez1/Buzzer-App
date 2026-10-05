@@ -16,11 +16,11 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-// Paper routes get a fixed top-right toggle. On /game/* GameLayout renders its own toggle
-// inside the stage wrapper, so it picks up stage tokens.
+// Every route except /game/* gets this fixed top-right toggle. On /game/* GameLayout renders the
+// toggle itself, inside its responsive corner panel (or at the top right of its error screen).
 function PaperThemeToggle() {
-  const onStage = useMatch('/game/:code/*');
-  if (onStage) return null;
+  const onGameRoute = useMatch('/game/:code/*');
+  if (onGameRoute) return null;
   return <div className="fixed top-4 right-4 z-40"><ThemeToggle /></div>;
 }
 
