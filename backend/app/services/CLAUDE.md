@@ -63,8 +63,13 @@ via `models/`, Redis). Functions take an `AsyncSession` and/or `Redis` as argume
     around `roster_service`'s pure row-processing functions, shared by `admin.py`'s and `game.py`'s
     roster routes. The raw Canvas-CSV upload path (`admin.upload_roster` /
     `roster_service.process_roster_csv`) has no host-scoped mirror — no frontend calls it.
-  - `create_room(db, redis, host, game_id, course_id, max_rooms)` — runs both access checks, enforces
-    the concurrent-room limit, then creates the `GameSession` (LOBBY) and the Redis room JSON.
+  - `create_room(db, redis, host, game_id, course_id, max_rooms)` — runs both access checks
+    (`assert_host_can_use_course`, then `assert_host_can_use_game`), then rejects a game whose
+    `course_id` differs from the requested one (`ConflictError`, 409, "Game X does not belong to
+    course Y"). That guard sits after both access checks, so a caller without access gets 403 rather
+    than learning the game's course, and before the room limit and any Redis or MySQL write, so a
+    rejected request leaves nothing behind. Then it enforces the concurrent-room limit and creates
+    the `GameSession` (LOBBY) and the Redis room JSON.
   - `get_session_by_code(db, redis, code)` — returns `(session, redis_state | None)`: the session
     comes from MySQL (404 if the code is unknown), the state from Redis (`None` once expired).
   - `start_game` — LOBBY to IN_PROGRESS (409 from any other state, or with no questions), commits at
