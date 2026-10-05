@@ -28,7 +28,7 @@ through `api` (`../lib/api`), mostly under `/admin/...` paths.
 - `../App.tsx` mounts `/login` outside the auth gate, and every other page inside `RequireAdmin` (checks only that `localStorage['token']` exists) and `AdminLayout` (sidebar with Courses, Users, Games, Guests, Sessions links plus Logout). Unknown paths redirect to `/courses`. `RosterPage`, `UserDetailPage` and `QuestionEditorPage` have no sidebar link; they are reached from the list pages.
 - Navigation between pages: Courses → Roster; Users → UserDetail; Games → QuestionEditor (also after JSON import). Guests and Sessions are standalone.
 - Shared imports: `../lib/api` (`get`, `post`, `put`, `patch`, `delete`, `postForm`, `download`), and `../components/ui/` (`Button`, `Card*`, `Input`). Icons come from `lucide-react`.
-- Nearly all pages follow the same pattern: local `useState` for data/loading/error/form state, a `load()` on mount (and re-run after each write), and errors shown as one red line at the top. Nothing is shared between pages except `api` and UI primitives; types like `Course` and `Game` are re-declared per file.
+- Nearly all pages follow the same pattern: local `useState` for data/loading/error/form state, a `load()` on mount (and re-run after each write), and errors shown as a `text-danger-fg` line in a `bg-danger-subtle` block at the top. Page wrappers are `p-6`, page titles `text-heading-2`, card headings `text-heading-3`. Nothing is shared between pages except `api` and UI primitives; types like `Course` and `Game` are re-declared per file.
 
 ## Gotchas
 

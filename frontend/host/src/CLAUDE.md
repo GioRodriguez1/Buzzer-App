@@ -16,16 +16,16 @@ Files directly in this directory:
 
 | File | What it does |
 |---|---|
-| `main.tsx` | Entry point (loaded by `../index.html`). Renders `<App />` inside `<StrictMode>` into the `#root` element and imports `index.css`. |
-| `App.tsx` | Router. `BrowserRouter` with `basename={import.meta.env.BASE_URL}`. Routes: `/login` → `LoginPage`; `/home` → `HomePage`; `/games` → `GamesPage` (T4); `/games/:gameId/questions` → `QuestionEditorPage` (T4); `/courses/:courseId/roster` → `RosterPage` (T4); `/game/:code` → `GameLayout` with nested `lobby`, `question`, `results`, `gameover`; anything else redirects to `/login`. All of the above except `/login` are wrapped in a local `RequireAuth`, which only checks that `localStorage['token']` exists and otherwise redirects to `/login`. |
-| `index.css` | The three Tailwind directives (`@tailwind base/components/utilities`), `box-sizing: border-box` on everything, and a dark page background (`#0f172a`) with light text (`#f8fafc`) on `body`. |
+| `main.tsx` | Entry point (loaded by `../index.html`). Renders `<App />` inside `<StrictMode>` into the `#root` element. Imports `@fontsource-variable/inter` (self-hosted Inter) before `index.css`. |
+| `App.tsx` | Router. `BrowserRouter` with `basename={import.meta.env.BASE_URL}`. Routes: `/login` → `LoginPage`; `/home` → `HomePage`; `/games` → `GamesPage` (T4); `/games/:gameId/questions` → `QuestionEditorPage` (T4); `/courses/:courseId/roster` → `RosterPage` (T4); `/game/:code` → `GameLayout` with nested `lobby`, `question`, `results`, `gameover`; anything else redirects to `/login`. All of the above except `/login` are wrapped in a local `RequireAuth`, which only checks that `localStorage['token']` exists and otherwise redirects to `/login`. Also defines `PaperThemeToggle` (T9), rendered beside `<Routes>` inside the router: it shows a fixed top-right `ThemeToggle` on every route except `/game/:code/*` (`useMatch`), where `GameLayout` renders the toggle inside its corner panel instead. |
+| `index.css` | `@import '../../shared/theme/tokens.css'` (first line; the T9 colour tokens, page background/text, global focus outline), then the three Tailwind directives and `box-sizing: border-box`. No colour literals here. |
 
 Subdirectories (each has its own `CLAUDE.md` with per-file detail):
 
 | Directory | What's in it |
 |---|---|
 | `pages/` | Route screens: `LoginPage`, `HomePage`, `GamesPage`/`QuestionEditorPage`/`RosterPage` (T4, copied from Admin and repointed), and `game/` (`GameLayout` plus `LobbyPage`, `QuestionPage`, `ResultsPage`, `GameOverPage`). `GameLayout` owns the socket.io connection and all live game state and shares it with the four game pages through `useGame()`. |
-| `components/` | `ui/` primitives: `Button`, `Card` (+ `CardHeader`, `CardContent`), `Input`, `TimerBar`. |
+| `components/` | `ui/` primitives: `Button` (+ `buttonClasses`), `Card` (+ `CardHeader`, `CardTitle`, `CardContent`), `Input`, `Select`, `Textarea`, `Badge`, `segmented` class helpers, `ThemeToggle`, `TimerBar`. |
 | `lib/` | `api.ts` (`api.get/post/put/patch/delete/postForm/download` fetch wrapper over `/api` with bearer token — gained `put`/`patch`/`postForm`/`download` in T4, previously just `get/post/delete`) and `utils.ts` (`cn` class-name helper). |
 | `types/` | `game.ts`, described below. It has no `CLAUDE.md` of its own since it is a single file. |
 

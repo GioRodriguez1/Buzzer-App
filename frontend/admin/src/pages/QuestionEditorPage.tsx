@@ -5,6 +5,11 @@ import { api } from '../lib/api';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Card, CardContent, CardHeader } from '../components/ui/card';
+import { Select } from '../components/ui/select';
+import { Textarea } from '../components/ui/textarea';
+import { Badge } from '../components/ui/badge';
+import { segmentedOption, segmentedTrack } from '../components/ui/segmented';
+import { cn } from '../lib/utils';
 
 type QuestionType =
   | 'multiple_choice'
@@ -39,6 +44,9 @@ interface Game { id: number; title: string }
 
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB — matches the backend's validate_structure cap
+
+const FILE_INPUT_CLASSES =
+  'text-xs text-fg-muted file:mr-3 file:rounded-sm file:border file:border-border-strong file:bg-surface-sunken file:text-fg file:px-3 file:h-8';
 
 // FileReader.readAsDataURL() returns a full "data:<mime>;base64,<data>" URI — strip the prefix
 // to get the raw base64 payload this app stores everywhere (never the URI itself).
@@ -81,7 +89,7 @@ function OptionPreview({ item }: { item: unknown }) {
   if (typeof item === 'string') return <>{item}</>;
   const raw = item as { type?: string; value?: string; data?: string; contentType?: string } | undefined;
   if (raw?.type === 'image' && raw.data && raw.contentType) {
-    return <img src={`data:${raw.contentType};base64,${raw.data}`} alt="" className="h-6 w-6 rounded border border-slate-600 object-cover inline-block align-middle" />;
+    return <img src={`data:${raw.contentType};base64,${raw.data}`} alt="" className="h-6 w-6 rounded-sm border border-border object-cover inline-block align-middle" />;
   }
   return <>{raw?.value ?? ''}</>;
 }
@@ -354,16 +362,16 @@ function ClickRegionPicker({
   }, [dataUri]);
 
   if (!dataUri) {
-    return <p className="text-slate-500 text-xs">Upload an image to place the target.</p>;
+    return <p className="text-fg-muted text-xs">Upload an image to place the target.</p>;
   }
   if (failed) {
     return (
-      <p className="text-red-400 text-xs">
+      <p className="text-danger-fg text-xs">
         This image couldn't be loaded — please choose another file.{' '}
         <button
           type="button"
           onClick={() => setFailed(false)}
-          className="underline hover:text-red-300"
+          className="underline hover:text-fg"
         >
           Retry
         </button>
@@ -382,11 +390,11 @@ function ClickRegionPicker({
         src={dataUri}
         onClick={handleClick}
         onError={() => setFailed(true)}
-        className="max-w-full rounded-lg border border-slate-600 cursor-crosshair"
+        className="max-w-full rounded-md border border-border-strong cursor-crosshair"
         alt="Click to place the target"
       />
       <div
-        className="absolute w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-red-500 border-2 border-white pointer-events-none"
+        className="absolute w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-danger-solid ring-2 ring-on-danger pointer-events-none"
         style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
       />
     </div>
@@ -411,18 +419,20 @@ function OptionContentEditor({
   return (
     <div className="flex-1 min-w-0">
       <div className="flex gap-2 items-center">
-        <div className="flex rounded-md border border-slate-600 overflow-hidden shrink-0">
+        <div className={cn(segmentedTrack, 'shrink-0')}>
           <button
             type="button"
             onClick={() => onChange({ ...option, kind: 'text' })}
-            className={`px-2 py-1 text-xs ${option.kind === 'text' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400'}`}
+            aria-pressed={option.kind === 'text'}
+            className={segmentedOption(option.kind === 'text')}
           >
             Text
           </button>
           <button
             type="button"
             onClick={() => onChange({ ...option, kind: 'image' })}
-            className={`px-2 py-1 text-xs ${option.kind === 'image' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400'}`}
+            aria-pressed={option.kind === 'image'}
+            className={segmentedOption(option.kind === 'image')}
           >
             Image
           </button>
@@ -440,20 +450,20 @@ function OptionContentEditor({
               <img
                 src={toDataUri(option.image) ?? undefined}
                 alt=""
-                className="h-8 w-8 rounded border border-slate-600 object-cover shrink-0"
+                className="h-8 w-8 rounded-sm border border-border object-cover shrink-0"
               />
             )}
             <input
               type="file"
               accept={ALLOWED_IMAGE_TYPES.join(',')}
               onChange={(e) => onFile(fieldKey, e.target.files?.[0], (img) => onChange({ ...option, image: img }))}
-              className="text-xs text-slate-400 min-w-0"
+              className={cn(FILE_INPUT_CLASSES, 'min-w-0')}
             />
           </div>
         )}
       </div>
       {imageError?.field === fieldKey && (
-        <p className="text-red-400 text-xs mt-1">{imageError.message}</p>
+        <p className="text-danger-fg text-xs mt-1">{imageError.message}</p>
       )}
     </div>
   );
@@ -493,9 +503,9 @@ function QuestionForm({
       {/* Type + grading */}
       <div className="flex gap-3">
         <div className="flex-1">
-          <label className="block text-xs text-slate-400 mb-1">Question type</label>
-          <select
-            className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-slate-100 text-sm"
+          <label className="block text-xs text-fg-muted mb-1">Question type</label>
+          <Select
+            className="text-sm"
             value={form.type}
             onChange={(e) => set('type', e.target.value as QuestionType)}
           >
@@ -505,26 +515,26 @@ function QuestionForm({
             <option value="multi_select">Multi-Select (Select All That Apply)</option>
             <option value="click_region">Click the Region</option>
             <option value="numeric_estimate">Numeric Estimate</option>
-          </select>
+          </Select>
         </div>
         <div className="flex-1">
-          <label className="block text-xs text-slate-400 mb-1">Grading</label>
-          <select
-            className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-slate-100 text-sm"
+          <label className="block text-xs text-fg-muted mb-1">Grading</label>
+          <Select
+            className="text-sm"
             value={form.grading}
             onChange={(e) => set('grading', e.target.value as GradingType)}
           >
             <option value="ACCURACY">Accuracy</option>
             <option value="COMPLETENESS">Completeness</option>
-          </select>
+          </Select>
         </div>
       </div>
 
       {/* Prompt */}
       <div>
-        <label className="block text-xs text-slate-400 mb-1">Prompt</label>
-        <textarea
-          className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none text-sm"
+        <label className="block text-xs text-fg-muted mb-1">Prompt</label>
+        <Textarea
+          className="resize-none text-sm"
           rows={3}
           placeholder="Question text\u2026"
           value={form.prompt}
@@ -536,14 +546,14 @@ function QuestionForm({
             <img
               src={toDataUri(form.promptImage) ?? undefined}
               alt=""
-              className="h-12 w-12 rounded border border-slate-600 object-cover"
+              className="h-12 w-12 rounded-sm border border-border object-cover"
             />
           )}
           <input
             type="file"
             accept={ALLOWED_IMAGE_TYPES.join(',')}
             onChange={(e) => void handleImageFile('prompt', e.target.files?.[0], (img) => set('promptImage', img))}
-            className="text-xs text-slate-400"
+            className={FILE_INPUT_CLASSES}
           />
           {form.promptImage && (
             <Button type="button" variant="ghost" size="sm" onClick={() => set('promptImage', null)}>
@@ -552,18 +562,18 @@ function QuestionForm({
           )}
         </div>
         {imageError?.field === 'prompt' && (
-          <p className="text-red-400 text-xs mt-1">{imageError.message}</p>
+          <p className="text-danger-fg text-xs mt-1">{imageError.message}</p>
         )}
       </div>
 
       {/* Type-specific */}
       {form.type === 'multiple_choice' && (
         <div>
-          <label className="block text-xs text-slate-400 mb-2">Options</label>
+          <label className="block text-xs text-fg-muted mb-2">Options</label>
           {form.grading === 'ACCURACY' && (
             <div className="flex gap-2 mb-1 px-0.5">
-              <span className="flex-1 text-xs text-slate-500">Answer text</span>
-              <span className="w-24 text-xs text-slate-500">Points</span>
+              <span className="flex-1 text-xs text-fg-muted">Answer text</span>
+              <span className="w-24 text-xs text-fg-muted">Points</span>
               {form.mcOptions.length > 2 && <span className="w-7" />}
             </div>
           )}
@@ -610,7 +620,7 @@ function QuestionForm({
             ))}
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="sm"
               onClick={() => set('mcOptions', [...form.mcOptions, emptyTextOption(0)])}
             >
@@ -622,11 +632,11 @@ function QuestionForm({
 
       {form.type === 'multi_select' && (
         <div>
-          <label className="block text-xs text-slate-400 mb-2">Options</label>
+          <label className="block text-xs text-fg-muted mb-2">Options</label>
           {form.grading === 'ACCURACY' && (
             <div className="flex gap-2 mb-1 px-0.5">
-              <span className="flex-1 text-xs text-slate-500">Answer text</span>
-              <span className="w-24 text-xs text-slate-500">Points (neg = penalty)</span>
+              <span className="flex-1 text-xs text-fg-muted">Answer text</span>
+              <span className="w-24 text-xs text-fg-muted">Points (neg = penalty)</span>
               {form.msOptions.length > 2 && <span className="w-7" />}
             </div>
           )}
@@ -672,7 +682,7 @@ function QuestionForm({
             ))}
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="sm"
               onClick={() => set('msOptions', [...form.msOptions, emptyTextOption(1)])}
             >
@@ -680,7 +690,7 @@ function QuestionForm({
             </Button>
           </div>
           {form.grading === 'ACCURACY' && (
-            <p className="text-slate-500 text-xs mt-1">
+            <p className="text-fg-muted text-xs mt-1">
               Correct options: positive pts. Distractors: negative pts (penalty). Score = sum of selected, capped at 0.
             </p>
           )}
@@ -689,10 +699,10 @@ function QuestionForm({
 
       {form.type === 'true_false' && form.grading === 'ACCURACY' && (
         <div>
-          <label className="block text-xs text-slate-400 mb-2">Points per answer</label>
+          <label className="block text-xs text-fg-muted mb-2">Points per answer</label>
           <div className="flex gap-4">
             <div>
-              <span className="text-slate-300 text-sm">True:</span>
+              <span className="text-fg-secondary text-sm">True:</span>
               <Input
                 type="number"
                 value={form.tfTruePoints}
@@ -703,7 +713,7 @@ function QuestionForm({
               />
             </div>
             <div>
-              <span className="text-slate-300 text-sm">False:</span>
+              <span className="text-fg-secondary text-sm">False:</span>
               <Input
                 type="number"
                 value={form.tfFalsePoints}
@@ -720,10 +730,10 @@ function QuestionForm({
       {form.type === 'fill_in_the_blank' && form.grading === 'ACCURACY' && (
         <div className="space-y-3">
           <div>
-            <label className="block text-xs text-slate-400 mb-2">Accepted answers</label>
+            <label className="block text-xs text-fg-muted mb-2">Accepted answers</label>
             <div className="flex gap-2 mb-1 px-0.5">
-              <span className="flex-1 text-xs text-slate-500">Answer text</span>
-              <span className="w-24 text-xs text-slate-500">Points</span>
+              <span className="flex-1 text-xs text-fg-muted">Answer text</span>
+              <span className="w-24 text-xs text-fg-muted">Points</span>
               {form.fibAnswers.length > 1 && <span className="w-7" />}
             </div>
             <div className="space-y-2">
@@ -766,7 +776,7 @@ function QuestionForm({
               ))}
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 size="sm"
                 onClick={() => set('fibAnswers', [...form.fibAnswers, { text: '', points: 1 }])}
               >
@@ -775,7 +785,7 @@ function QuestionForm({
             </div>
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Edit distance tolerance (fuzzy match)</label>
+            <label className="block text-xs text-fg-muted mb-1">Edit distance tolerance (fuzzy match)</label>
             <Input
               type="number"
               value={form.fibEditDistance}
@@ -790,30 +800,30 @@ function QuestionForm({
       {form.type === 'click_region' && (
         <div className="space-y-3">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Image</label>
+            <label className="block text-xs text-fg-muted mb-1">Image</label>
             <div className="flex items-center gap-3">
               {form.clickImage && (
                 <img
                   src={toDataUri(form.clickImage) ?? undefined}
                   alt=""
-                  className="h-12 w-12 rounded border border-slate-600 object-cover"
+                  className="h-12 w-12 rounded-sm border border-border object-cover"
                 />
               )}
               <input
                 type="file"
                 accept={ALLOWED_IMAGE_TYPES.join(',')}
                 onChange={(e) => void handleImageFile('click', e.target.files?.[0], (img) => set('clickImage', img))}
-                className="text-xs text-slate-400"
+                className={FILE_INPUT_CLASSES}
               />
             </div>
             {imageError?.field === 'click' && (
-              <p className="text-red-400 text-xs mt-1">{imageError.message}</p>
+              <p className="text-danger-fg text-xs mt-1">{imageError.message}</p>
             )}
           </div>
           {form.grading === 'ACCURACY' && (
             <>
               <div>
-                <label className="block text-xs text-slate-400 mb-2">
+                <label className="block text-xs text-fg-muted mb-2">
                   Click the image to place the target
                 </label>
                 <ClickRegionPicker
@@ -828,7 +838,7 @@ function QuestionForm({
               </div>
               <div className="flex gap-4">
                 <div>
-                  <span className="text-slate-300 text-sm">Full-credit radius:</span>
+                  <span className="text-fg-secondary text-sm">Full-credit radius:</span>
                   <Input
                     type="number"
                     value={form.clickFullRadius}
@@ -839,7 +849,7 @@ function QuestionForm({
                   />
                 </div>
                 <div>
-                  <span className="text-slate-300 text-sm">Partial-credit radius:</span>
+                  <span className="text-fg-secondary text-sm">Partial-credit radius:</span>
                   <Input
                     type="number"
                     value={form.clickPartialRadius}
@@ -850,7 +860,7 @@ function QuestionForm({
                   />
                 </div>
                 <div>
-                  <span className="text-slate-300 text-sm">Partial credit ratio:</span>
+                  <span className="text-fg-secondary text-sm">Partial credit ratio:</span>
                   <Input
                     type="number"
                     value={form.clickPartialRatio}
@@ -862,7 +872,7 @@ function QuestionForm({
                   />
                 </div>
               </div>
-              <p className="text-slate-500 text-xs">
+              <p className="text-fg-muted text-xs">
                 Radii are fractions of the image's width/height (0–1), not pixels.
               </p>
             </>
@@ -873,7 +883,7 @@ function QuestionForm({
       {form.type === 'numeric_estimate' && (
         <div className="space-y-3">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Unit (optional)</label>
+            <label className="block text-xs text-fg-muted mb-1">Unit (optional)</label>
             <Input
               placeholder="e.g. years, km, °F"
               value={form.numericUnit}
@@ -884,7 +894,7 @@ function QuestionForm({
           {form.grading === 'ACCURACY' && (
             <div className="flex gap-4 flex-wrap">
               <div>
-                <span className="text-slate-300 text-sm">Correct value:</span>
+                <span className="text-fg-secondary text-sm">Correct value:</span>
                 <Input
                   type="number"
                   value={form.numericCorrectValue}
@@ -894,7 +904,7 @@ function QuestionForm({
                 />
               </div>
               <div>
-                <span className="text-slate-300 text-sm">Full-credit tolerance (±):</span>
+                <span className="text-fg-secondary text-sm">Full-credit tolerance (±):</span>
                 <Input
                   type="number"
                   value={form.numericFullTolerance}
@@ -905,7 +915,7 @@ function QuestionForm({
                 />
               </div>
               <div>
-                <span className="text-slate-300 text-sm">Partial-credit tolerance (±):</span>
+                <span className="text-fg-secondary text-sm">Partial-credit tolerance (±):</span>
                 <Input
                   type="number"
                   value={form.numericPartialTolerance}
@@ -916,7 +926,7 @@ function QuestionForm({
                 />
               </div>
               <div>
-                <span className="text-slate-300 text-sm">Partial credit ratio:</span>
+                <span className="text-fg-secondary text-sm">Partial credit ratio:</span>
                 <Input
                   type="number"
                   value={form.numericPartialRatio}
@@ -935,7 +945,7 @@ function QuestionForm({
       {/* Time + points */}
       <div className="flex gap-4">
         <div>
-          <label className="block text-xs text-slate-400 mb-1">Time limit (seconds)</label>
+          <label className="block text-xs text-fg-muted mb-1">Time limit (seconds)</label>
           <Input
             type="number"
             value={form.timeLimitSeconds}
@@ -949,7 +959,7 @@ function QuestionForm({
           form.type === 'click_region' ||
           form.type === 'numeric_estimate') && (
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Points value</label>
+            <label className="block text-xs text-fg-muted mb-1">Points value</label>
             <Input
               type="number"
               value={form.pointsValue}
@@ -1078,24 +1088,24 @@ export default function QuestionEditorPage() {
     numeric_estimate: 'Numeric',
   };
 
-  if (loading) return <div className="p-8 text-slate-400">Loading\u2026</div>;
+  if (loading) return <div className="p-6 text-fg-muted">Loading\u2026</div>;
 
   return (
-    <div className="p-8 max-w-4xl space-y-6">
+    <div className="p-6 max-w-4xl space-y-6">
       <div className="flex items-start justify-between">
         <div>
           <button
             onClick={() => navigate('/games')}
-            className="flex items-center gap-2 text-slate-400 hover:text-slate-100 text-sm mb-2"
+            className="flex items-center gap-2 text-fg-muted hover:text-fg text-sm mb-2"
           >
             <ArrowLeft size={14} /> Back to Games
           </button>
-          <h2 className="text-2xl font-bold text-slate-100">{game?.title}</h2>
-          <p className="text-slate-400 text-sm mt-0.5">{questions.length} question{questions.length !== 1 ? 's' : ''}</p>
+          <h2 className="text-heading-2 text-fg">{game?.title}</h2>
+          <p className="text-fg-muted text-sm mt-0.5">{questions.length} question{questions.length !== 1 ? 's' : ''}</p>
         </div>
         <div className="flex gap-2">
           <Button
-            variant="outline"
+            variant="secondary"
             size="sm"
             onClick={() => void handleExport()}
             disabled={downloading}
@@ -1109,12 +1119,12 @@ export default function QuestionEditorPage() {
         </div>
       </div>
 
-      {error && <p className="text-red-400 text-sm">{error}</p>}
+      {error && <p className="text-danger-fg text-sm bg-danger-subtle rounded-md px-3 py-2">{error}</p>}
 
       {/* Add question form */}
       {showAddForm && (
         <Card>
-          <CardHeader><h3 className="font-semibold text-slate-100">New Question</h3></CardHeader>
+          <CardHeader><h3 className="text-heading-3 text-fg">New Question</h3></CardHeader>
           <CardContent>
             <QuestionForm
               initial={defaultForm()}
@@ -1128,7 +1138,7 @@ export default function QuestionEditorPage() {
 
       {/* Question list */}
       {questions.length === 0 && !showAddForm && (
-        <p className="text-slate-400">No questions yet. Add one above.</p>
+        <p className="text-fg-muted">No questions yet. Add one above.</p>
       )}
 
       <div className="space-y-4">
@@ -1137,7 +1147,7 @@ export default function QuestionEditorPage() {
             {editingId === q.id ? (
               <>
                 <CardHeader>
-                  <h3 className="font-semibold text-slate-100">Edit Question {i + 1}</h3>
+                  <h3 className="text-heading-3 text-fg">Edit Question {i + 1}</h3>
                 </CardHeader>
                 <CardContent>
                   <QuestionForm
@@ -1155,14 +1165,14 @@ export default function QuestionEditorPage() {
                   <button
                     onClick={() => void moveQuestion(i, -1)}
                     disabled={i === 0}
-                    className="text-slate-500 hover:text-slate-200 disabled:opacity-20"
+                    className="text-fg-muted hover:text-fg disabled:text-fg-disabled"
                   >
                     <ChevronUp size={16} />
                   </button>
                   <button
                     onClick={() => void moveQuestion(i, 1)}
                     disabled={i === questions.length - 1}
-                    className="text-slate-500 hover:text-slate-200 disabled:opacity-20"
+                    className="text-fg-muted hover:text-fg disabled:text-fg-disabled"
                   >
                     <ChevronDown size={16} />
                   </button>
@@ -1170,21 +1180,21 @@ export default function QuestionEditorPage() {
 
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1">
-                    <span className="text-slate-500 text-xs font-mono">Q{i + 1}</span>
-                    <span className="px-1.5 py-0.5 rounded text-xs bg-slate-700 text-slate-300">
+                    <span className="text-fg-muted text-xs font-mono">Q{i + 1}</span>
+                    <Badge className="rounded-sm">
                       {typeLabel[q.type]}
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded text-xs bg-slate-700 text-slate-300">
+                    </Badge>
+                    <Badge className="rounded-sm">
                       {q.grading_type}
-                    </span>
-                    <span className="text-slate-500 text-xs">{q.time_limit_seconds}s \u00b7 {q.points_value}pts</span>
+                    </Badge>
+                    <span className="text-fg-muted text-xs">{q.time_limit_seconds}s \u00b7 {q.points_value}pts</span>
                   </div>
-                  <p className="text-slate-100 text-sm leading-relaxed">{q.prompt}</p>
+                  <p className="text-fg text-sm leading-relaxed">{q.prompt}</p>
                   {q.prompt_image && (
                     <img
                       src={toDataUri(q.prompt_image) ?? undefined}
                       alt=""
-                      className="mt-1 h-10 w-10 rounded border border-slate-600 object-cover"
+                      className="mt-1 h-10 w-10 rounded-sm border border-border object-cover"
                     />
                   )}
 
@@ -1194,11 +1204,11 @@ export default function QuestionEditorPage() {
                         const pts = ((q.answer_data['answer_points'] as number[]) ?? [])[oi] ?? 0;
                         return (
                           <div key={oi} className="flex items-center gap-2 text-xs">
-                            <span className={pts > 0 ? 'text-green-400' : 'text-slate-500'}>
+                            <span className={pts > 0 ? 'text-success-fg' : 'text-fg-muted'}>
                               {pts > 0 ? '\u2713' : '\u25cb'}
                             </span>
-                            <span className={pts > 0 ? 'text-slate-200' : 'text-slate-400'}><OptionPreview item={opt} /></span>
-                            {pts > 0 && <span className="text-slate-500">({pts}pts)</span>}
+                            <span className={pts > 0 ? 'text-fg' : 'text-fg-muted'}><OptionPreview item={opt} /></span>
+                            {pts > 0 && <span className="text-fg-muted">({pts}pts)</span>}
                           </div>
                         );
                       })}
@@ -1210,7 +1220,7 @@ export default function QuestionEditorPage() {
                       {(['true', 'false'] as const).map((k) => {
                         const pts = (q.answer_data['answer_points'] as Record<string, number>)?.[k] ?? 0;
                         return (
-                          <span key={k} className={pts > 0 ? 'text-green-400' : 'text-slate-500'}>
+                          <span key={k} className={pts > 0 ? 'text-success-fg' : 'text-fg-muted'}>
                             {k.charAt(0).toUpperCase() + k.slice(1)}: {pts}pts
                           </span>
                         );
@@ -1219,10 +1229,10 @@ export default function QuestionEditorPage() {
                   )}
 
                   {q.type === 'fill_in_the_blank' && (
-                    <div className="mt-2 text-xs text-slate-400">
+                    <div className="mt-2 text-xs text-fg-muted">
                       Accepted: {((q.answer_data['acceptedAnswers'] as string[]) ?? []).join(', ')}
                       {(q.answer_data['editDistance'] as number) > 0 && (
-                        <span className="ml-2 text-slate-500">(\u00b1{q.answer_data['editDistance'] as number} edit distance)</span>
+                        <span className="ml-2 text-fg-muted">(\u00b1{q.answer_data['editDistance'] as number} edit distance)</span>
                       )}
                     </div>
                   )}
@@ -1234,11 +1244,11 @@ export default function QuestionEditorPage() {
                         const isCorrect = pts > 0;
                         return (
                           <div key={oi} className="flex items-center gap-2 text-xs">
-                            <span className={isCorrect ? 'text-green-400' : pts < 0 ? 'text-red-400' : 'text-slate-500'}>
+                            <span className={isCorrect ? 'text-success-fg' : pts < 0 ? 'text-danger-fg' : 'text-fg-muted'}>
                               {isCorrect ? '\u2713' : pts < 0 ? '\u2212' : '\u25cb'}
                             </span>
-                            <span className={isCorrect ? 'text-slate-200' : 'text-slate-400'}><OptionPreview item={opt} /></span>
-                            {pts !== 0 && <span className="text-slate-500">({pts > 0 ? '+' : ''}{pts}pts)</span>}
+                            <span className={isCorrect ? 'text-fg' : 'text-fg-muted'}><OptionPreview item={opt} /></span>
+                            {pts !== 0 && <span className="text-fg-muted">({pts > 0 ? '+' : ''}{pts}pts)</span>}
                           </div>
                         );
                       })}
@@ -1252,23 +1262,23 @@ export default function QuestionEditorPage() {
                       <div className="mt-2">
                         {image ? (
                           <div className="relative inline-block w-32">
-                            <img src={toDataUri(image) ?? undefined} className="w-32 rounded border border-slate-600" alt="" />
+                            <img src={toDataUri(image) ?? undefined} className="w-32 rounded-sm border border-border" alt="" />
                             {target && (
                               <div
-                                className="absolute w-2.5 h-2.5 -ml-[5px] -mt-[5px] rounded-full bg-red-500 border border-white pointer-events-none"
+                                className="absolute w-2.5 h-2.5 -ml-[5px] -mt-[5px] rounded-full bg-danger-solid ring-2 ring-on-danger pointer-events-none"
                                 style={{ left: `${target.x * 100}%`, top: `${target.y * 100}%` }}
                               />
                             )}
                           </div>
                         ) : (
-                          <span className="text-xs text-slate-500">No image set</span>
+                          <span className="text-xs text-fg-muted">No image set</span>
                         )}
                       </div>
                     );
                   })()}
 
                   {q.type === 'numeric_estimate' && (
-                    <div className="mt-2 text-xs text-slate-400">
+                    <div className="mt-2 text-xs text-fg-muted">
                       Correct: {String(q.answer_data['correctValue'] ?? '—')}
                       {' '}(full ±{String(q.answer_data['fullCreditTolerance'] ?? 0)}, half ±
                       {String(q.answer_data['partialCreditTolerance'] ?? 0)})

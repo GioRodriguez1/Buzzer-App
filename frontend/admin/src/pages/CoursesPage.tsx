@@ -83,19 +83,19 @@ export default function CoursesPage() {
   }
 
   return (
-    <div className="p-8 max-w-4xl">
+    <div className="p-6 max-w-4xl">
       <div className="flex items-center justify-between mb-6">
-        <h2 className="text-2xl font-bold text-slate-100">Courses</h2>
+        <h2 className="text-heading-2 text-fg">Courses</h2>
         <Button onClick={() => { setShowForm(!showForm); setEditingCourse(null); }} size="sm">
           <Plus size={16} className="mr-1" /> New Course
         </Button>
       </div>
 
-      {error && <p className="text-red-400 mb-4 text-sm">{error}</p>}
+      {error && <p className="text-danger-fg text-sm bg-danger-subtle rounded-md px-3 py-2 mb-4">{error}</p>}
 
       {showForm && (
         <Card className="mb-6">
-          <CardHeader><h3 className="text-lg font-semibold text-slate-100">Create Course</h3></CardHeader>
+          <CardHeader><h3 className="text-heading-3 text-fg">Create Course</h3></CardHeader>
           <CardContent>
             <form onSubmit={handleCreate} className="flex gap-3 flex-wrap">
               <Input
@@ -121,7 +121,7 @@ export default function CoursesPage() {
 
       {editingCourse && (
         <Card className="mb-6">
-          <CardHeader><h3 className="text-lg font-semibold text-slate-100">Edit Course</h3></CardHeader>
+          <CardHeader><h3 className="text-heading-3 text-fg">Edit Course</h3></CardHeader>
           <CardContent>
             <form onSubmit={handleEdit} className="flex gap-3 flex-wrap">
               <Input
@@ -146,27 +146,27 @@ export default function CoursesPage() {
       )}
 
       {loading ? (
-        <p className="text-slate-400">Loading…</p>
+        <p className="text-fg-muted">Loading…</p>
       ) : courses.length === 0 ? (
-        <p className="text-slate-400">No courses yet. Create one above.</p>
+        <p className="text-fg-muted">No courses yet. Create one above.</p>
       ) : (
         <div className="space-y-3">
           {courses.map((c) => (
-            <Card key={c.id} className="flex items-center justify-between px-6 py-4">
+            <Card key={c.id} className="flex items-center justify-between bg-surface border border-border rounded-md px-4 py-3 hover:bg-surface-sunken">
               <div>
-                <p className="font-semibold text-slate-100">{c.name}</p>
-                <p className="text-slate-400 text-sm">{c.semester}</p>
+                <p className="font-semibold text-fg">{c.name}</p>
+                <p className="text-fg-muted text-sm">{c.semester}</p>
               </div>
               <div className="flex gap-2">
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
                   onClick={() => startEdit(c)}
                 >
                   <Pencil size={14} />
                 </Button>
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
                   onClick={() => navigate(`/courses/${c.id}/roster`)}
                 >

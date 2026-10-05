@@ -1,4 +1,5 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useMatch } from 'react-router-dom';
+import { ThemeToggle } from './components/ui/ThemeToggle';
 import LoginPage from './pages/LoginPage';
 import HomePage from './pages/HomePage';
 import GamesPage from './pages/GamesPage';
@@ -13,6 +14,14 @@ import GameOverPage from './pages/game/GameOverPage';
 function RequireAuth({ children }: { children: React.ReactNode }) {
   if (!localStorage.getItem('token')) return <Navigate to="/login" replace />;
   return <>{children}</>;
+}
+
+// Every route except /game/* gets this fixed top-right toggle. On /game/* GameLayout renders the
+// toggle itself, inside its responsive corner panel (or at the top right of its error screen).
+function PaperThemeToggle() {
+  const onGameRoute = useMatch('/game/:code/*');
+  if (onGameRoute) return null;
+  return <div className="fixed top-4 right-4 z-40"><ThemeToggle /></div>;
 }
 
 export default function App() {
@@ -32,6 +41,7 @@ export default function App() {
         </Route>
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
+      <PaperThemeToggle />
     </BrowserRouter>
   );
 }

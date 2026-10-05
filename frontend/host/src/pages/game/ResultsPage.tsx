@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useGame } from './GameLayout';
 import { Button } from '../../components/ui/button';
+import { cn } from '../../lib/utils';
 import { buildBuckets } from './GameOverPage';
 import type { AnswerReveal, ImageValue, OptionItem } from '../../types/game';
 
@@ -19,7 +20,7 @@ function toDataUri(image: ImageValue): string {
 function OptionBarContent({ opt }: { opt: OptionItem }) {
   if (typeof opt === 'string') return <>{opt}</>;
   if (opt.type === 'image') {
-    return <img src={toDataUri(opt)} alt="" className="h-8 w-8 rounded object-cover inline-block align-middle" />;
+    return <img src={toDataUri(opt)} alt="" className="h-8 w-8 rounded-sm object-cover inline-block align-middle" />;
   }
   return <>{opt.value}</>;
 }
@@ -70,6 +71,8 @@ function WordCloud({ distribution, answerReveal, totalAnswered, totalPlayers }: 
       ? (answerReveal as { type: 'fill_in_the_blank'; acceptedAnswers: string[]; editDistance: number }).editDistance
       : 0;
 
+  // Stage rule: the smallest step must stay text-xl (20px). If this ever becomes a computed
+  // numeric size, clamp it with Math.max(20, computedPx).
   function sizeClass(count: number): string {
     const f = count / maxCount;
     if (f > 0.75) return 'text-5xl font-black';
@@ -87,35 +90,37 @@ function WordCloud({ distribution, answerReveal, totalAnswered, totalPlayers }: 
   return (
     <div className="w-full max-w-3xl flex flex-col gap-4">
       {isAccuracy && acceptedAnswers.length > 0 && (
-        <p className="text-center text-slate-400 text-base">
+        <p className="text-center text-fg-muted text-xl">
           Correct answer:{' '}
-          <span className="text-green-400 font-semibold">
+          <span className="text-success-fg font-semibold">
             {(answerReveal as { acceptedAnswers: string[] }).acceptedAnswers.join(' / ')}
             {editDistance > 0 && (
-              <span className="text-slate-500 font-normal text-sm ml-1">(±{editDistance})</span>
+              <span className="text-fg-muted font-normal text-xl ml-1">(±{editDistance})</span>
             )}
           </span>
         </p>
       )}
 
-      <div className="flex flex-wrap gap-x-5 gap-y-3 justify-center items-center min-h-32 p-4 bg-slate-800/40 rounded-2xl">
+      <div className="flex flex-wrap gap-x-5 gap-y-3 justify-center items-center min-h-32 p-4 bg-surface rounded-xl">
         {entries.map(([word, count]) => (
           <span
             key={word}
             title={`${count} player${count !== 1 ? 's' : ''}`}
-            className={`${sizeClass(count)} transition-colors ${
-              isCorrectWord(word) ? 'text-green-400' : 'text-slate-300'
-            }`}
+            className={cn(
+              sizeClass(count),
+              'transition-colors',
+              isCorrectWord(word) ? 'text-success-fg underline decoration-2' : 'text-fg-secondary'
+            )}
           >
             {word}
           </span>
         ))}
         {entries.length === 0 && (
-          <p className="text-slate-600 text-sm">No answers submitted</p>
+          <p className="text-fg-muted text-xl">No answers submitted</p>
         )}
       </div>
 
-      <p className="text-slate-500 text-sm text-right">
+      <p className="text-fg-muted text-xl text-right">
         {totalAnswered} / {totalPlayers} answered
       </p>
     </div>
@@ -139,44 +144,47 @@ function AnswerBarChart({ bars, totalAnswered, totalPlayers }: BarChartProps) {
     <div className="w-full max-w-2xl space-y-3">
       {bars.map((bar, i) => {
         const pct = Math.round((bar.count / maxCount) * 100);
+        // Incorrect uses border-strong so the fill stays visible on the surface-sunken track.
         const barColor =
           bar.correct === true
-            ? 'bg-green-500'
+            ? 'bg-success-solid'
             : bar.correct === false
-            ? 'bg-slate-600'
-            : 'bg-indigo-500';
+            ? 'bg-border-strong'
+            : 'bg-primary';
 
         return (
-          <div key={i} className="flex items-center gap-3">
-            <span className="text-slate-300 font-bold font-mono w-8 text-right shrink-0">
+          <div key={i} className="flex items-center gap-3 text-xl">
+            <span className="text-fg-secondary font-bold font-mono min-w-8 text-right shrink-0">
               {bar.letter}
             </span>
             {bar.content !== null && (
-              <span className="text-slate-300 font-semibold shrink-0 max-w-[8rem] truncate flex items-center">
+              <span className="text-fg-secondary font-semibold shrink-0 max-w-[24rem] break-words flex items-center">
                 {bar.content}
               </span>
             )}
-            <div className="flex-1 bg-slate-800 rounded-full h-10 overflow-hidden">
+            {/* The fill never contains text; the count has its own column at the row end. */}
+            <div className="flex-1 bg-surface-sunken rounded-full h-10 overflow-hidden">
               <div
-                className={`h-full rounded-full flex items-center justify-end pr-3 transition-all duration-500 ${barColor}`}
+                className={cn('h-full rounded-full transition-all duration-500', barColor)}
                 style={{ width: `${Math.max(pct, bar.count > 0 ? 4 : 0)}%` }}
-              >
-                {bar.count > 0 && (
-                  <span className="text-white font-bold text-sm">{bar.count}</span>
-                )}
-              </div>
+              />
             </div>
             {bar.correct === true && (
-              <span className="text-green-400 text-sm font-semibold shrink-0">✓ Correct</span>
+              <span className="text-success-fg font-semibold shrink-0">✓ Correct</span>
             )}
-            {bar.count === 0 && bar.correct !== true && (
-              <span className="text-slate-600 text-sm shrink-0">0</span>
-            )}
+            <span
+              className={cn(
+                'w-16 shrink-0 text-right text-xl font-bold tabular-nums',
+                bar.count > 0 ? 'text-fg' : 'text-fg-muted'
+              )}
+            >
+              {bar.count}
+            </span>
           </div>
         );
       })}
 
-      <p className="text-slate-500 text-sm text-right pt-1">
+      <p className="text-fg-muted text-xl text-right pt-1">
         {totalAnswered} / {totalPlayers} answered
       </p>
     </div>
@@ -258,7 +266,7 @@ function NumericHistogram({
     for (let i = 0; i < c; i++) values.push(Number(k));
   }
   if (values.length === 0) {
-    return <p className="text-slate-600 text-sm">No answers submitted</p>;
+    return <p className="text-fg-muted text-xl">No answers submitted</p>;
   }
 
   // buildBuckets assumes a 0-based integer range (it was built for score distributions), which
@@ -284,18 +292,19 @@ function NumericHistogram({
           const rangeEnd = bucket.rangeEnd + min;
           return (
             <div key={i} className="flex-1 flex flex-col items-center gap-1">
-              <span className="text-slate-300 text-sm font-semibold">
+              <span className="text-fg-secondary text-xl font-semibold">
                 {bucket.count > 0 ? bucket.count : ''}
               </span>
-              <div className="w-full bg-slate-800 rounded-t-lg relative" style={{ height: '120px' }}>
+              <div className="w-full bg-surface-sunken rounded-t-lg relative" style={{ height: '120px' }}>
                 <div
-                  className={`absolute bottom-0 left-0 right-0 rounded-t-lg transition-all duration-500 ${
-                    containsCorrect ? 'bg-green-500' : 'bg-indigo-500'
-                  }`}
+                  className={cn(
+                    'absolute bottom-0 left-0 right-0 rounded-t-lg transition-all duration-500',
+                    containsCorrect ? 'bg-success-solid' : 'bg-primary'
+                  )}
                   style={{ height: `${Math.max(heightPct, bucket.count > 0 ? 4 : 0)}%` }}
                 />
               </div>
-              <span className="text-slate-500 text-xs">
+              <span className="text-fg-muted text-xl">
                 {rangeStart === rangeEnd ? `${rangeStart}` : `${rangeStart}–${rangeEnd}`}
               </span>
             </div>
@@ -303,11 +312,11 @@ function NumericHistogram({
         })}
       </div>
       {correctValue !== null && (
-        <p className="text-slate-400 text-sm text-center mt-2">
-          Correct value: <span className="text-green-400 font-semibold">{correctValue}</span>
+        <p className="text-fg-muted text-xl text-center mt-2">
+          Correct value: <span className="text-success-fg font-semibold">{correctValue}</span>
         </p>
       )}
-      <p className="text-slate-500 text-sm text-right mt-1">
+      <p className="text-fg-muted text-xl text-right mt-1">
         {totalAnswered} / {totalPlayers} answered
       </p>
     </div>
@@ -317,6 +326,29 @@ function NumericHistogram({
 // ---------------------------------------------------------------------------
 // Heatmap — for click_region
 // ---------------------------------------------------------------------------
+
+type Tier = 'full' | 'partial' | 'miss' | 'any';
+
+// Tier → fill, as complete literal class strings (Tailwind static-class rule). GameOverPage's
+// click_region tier bars use the same mapping.
+const TIER_FILL: Record<Tier, string> = {
+  full: 'bg-success-solid',
+  partial: 'bg-warning-solid',
+  any: 'bg-primary',
+  miss: 'bg-danger-solid',
+};
+
+// Dark canvas ring + light fg hairline at full strength, so at least one contrasts with any
+// image pixel. Opacity goes on the inner fill only, never on the ringed element.
+const DOT_RING = 'rounded-full ring-2 ring-canvas outline outline-1 outline-offset-2 outline-fg';
+
+function TierSwatch({ tier }: { tier: Tier }) {
+  return (
+    <span className={cn('relative inline-block w-4 h-4 shrink-0', DOT_RING)} aria-hidden="true">
+      <span className={cn('absolute inset-0 rounded-full', TIER_FILL[tier])} />
+    </span>
+  );
+}
 
 function ClickRegionHeatmap({
   imageUrl,
@@ -328,35 +360,57 @@ function ClickRegionHeatmap({
   const cells = Object.entries(distribution).map(([key, count]) => {
     const [xy, tier] = key.split(':');
     const [xs, ys] = xy.split('_');
-    return { x: Number(xs), y: Number(ys), tier: tier as 'full' | 'partial' | 'miss' | 'any', count };
+    return { x: Number(xs), y: Number(ys), tier: tier as Tier, count };
   });
   const maxCount = Math.max(...cells.map((c) => c.count), 1);
   // 'any' is a COMPLETENESS tap — no target to score against, so it's neither a hit nor a miss.
-  const colorFor = (tier: string) =>
-    tier === 'full' ? 'bg-green-500' :
-    tier === 'partial' ? 'bg-amber-500' :
-    tier === 'any' ? 'bg-indigo-500' : 'bg-red-500';
+  const isParticipation = cells.some((c) => c.tier === 'any');
+  const tierTotal = (tier: Tier) => cells.filter((c) => c.tier === tier).reduce((sum, c) => sum + c.count, 0);
+  const legend: { tier: Tier; label: string }[] = isParticipation
+    ? [{ tier: 'any', label: 'Taps' }]
+    : [
+        { tier: 'full', label: 'Full credit' },
+        { tier: 'partial', label: 'Partial' },
+        { tier: 'miss', label: 'Miss' },
+      ];
 
   return (
-    <div className="relative inline-block max-w-2xl w-full">
-      <img src={imageUrl} className="w-full rounded-2xl border border-slate-700" alt="" />
-      {cells.map((cell, i) => (
-        <div
-          key={i}
-          className={`absolute rounded-full pointer-events-none ${colorFor(cell.tier)}`}
-          style={{
-            left: `${cell.x * 100}%`,
-            top: `${cell.y * 100}%`,
-            width: '6%',
-            height: '6%',
-            transform: 'translate(-50%, -50%)',
-            opacity: Math.max(0.25, cell.count / maxCount),
-          }}
-          title={`${cell.count} tap${cell.count !== 1 ? 's' : ''} (${cell.tier})`}
-        />
-      ))}
-      {cells.length === 0 && (
-        <p className="text-slate-600 text-sm mt-2">No answers submitted</p>
+    <div className="max-w-2xl w-full flex flex-col items-center gap-4">
+      <div className="relative inline-block w-full">
+        <img src={imageUrl} className="w-full rounded-xl border border-border" alt="" />
+        {cells.map((cell, i) => (
+          <div
+            key={i}
+            className={cn('absolute pointer-events-none', DOT_RING)}
+            style={{
+              left: `${cell.x * 100}%`,
+              top: `${cell.y * 100}%`,
+              width: '6%',
+              height: '6%',
+              transform: 'translate(-50%, -50%)',
+            }}
+            title={`${cell.count} tap${cell.count !== 1 ? 's' : ''} (${cell.tier})`}
+          >
+            <div
+              className={cn('absolute inset-0 rounded-full', TIER_FILL[cell.tier])}
+              style={{ opacity: Math.max(0.25, cell.count / maxCount) }}
+            />
+          </div>
+        ))}
+      </div>
+      {cells.length === 0 ? (
+        <p className="text-fg-muted text-xl">No answers submitted</p>
+      ) : (
+        <ul className="flex flex-wrap justify-center gap-x-8 gap-y-2 text-xl text-fg-secondary">
+          {legend.map(({ tier, label }) => (
+            <li key={tier} className="flex items-center gap-3">
+              <TierSwatch tier={tier} />
+              <span>
+                {label} <span className="font-bold text-fg tabular-nums">{tierTotal(tier)}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
@@ -401,12 +455,12 @@ export default function ResultsPage() {
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center p-8 gap-8">
-      <h2 className="text-3xl font-bold text-slate-100">
+      <h2 className="text-heading-1 text-fg">
         Question {currentQuestion?.questionNumber} Results
       </h2>
 
       {currentQuestion && (
-        <p className="text-slate-300 text-xl text-center max-w-2xl">
+        <p className="text-heading-3 text-fg-secondary text-center max-w-2xl">
           {currentQuestion.prompt}
         </p>
       )}
@@ -443,11 +497,11 @@ export default function ResultsPage() {
       ) : null}
 
       <div className="flex flex-col items-center gap-2">
-        <Button size="lg" onClick={emitAdvance} className="px-10">
+        <Button size="xl" onClick={emitAdvance} className="px-10">
           {isLast ? 'Show Final Results' : 'Next Question'}
         </Button>
         {autoAdvance && (
-          <p className="text-slate-500 text-sm tabular-nums">
+          <p className="text-fg-muted text-xl tabular-nums">
             Auto-advancing in {countdown}s
           </p>
         )}

@@ -1,8 +1,12 @@
 import { cn } from '../../lib/utils';
 
-export function Card({ className, children, ...props }: React.HTMLAttributes<HTMLDivElement>) {
+interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
+  elevated?: boolean;
+}
+
+export function Card({ className, elevated = false, children, ...props }: CardProps) {
   return (
-    <div className={cn('rounded-2xl border border-slate-700 bg-slate-800/60 shadow-xl', className)} {...props}>
+    <div className={cn('rounded-xl border border-border bg-surface', elevated && 'shadow-1', className)} {...props}>
       {children}
     </div>
   );
@@ -10,6 +14,10 @@ export function Card({ className, children, ...props }: React.HTMLAttributes<HTM
 
 export function CardHeader({ className, children, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return <div className={cn('px-5 pt-5 pb-2', className)} {...props}>{children}</div>;
+}
+
+export function CardTitle({ className, children, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
+  return <h2 className={cn('text-heading-3 text-fg', className)} {...props}>{children}</h2>;
 }
 
 export function CardContent({ className, children, ...props }: React.HTMLAttributes<HTMLDivElement>) {

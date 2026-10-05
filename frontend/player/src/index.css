@@ -1,3 +1,5 @@
+@import '../../shared/theme/tokens.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -8,8 +10,15 @@
 
 body {
   margin: 0;
-  background: #0f172a;
-  color: #f8fafc;
   /* Prevent tap highlight flash on mobile */
   -webkit-tap-highlight-color: transparent;
+}
+
+/* No double-tap-zoom delay on controls; pinch-zoom stays enabled. */
+button,
+input,
+select,
+textarea,
+a {
+  touch-action: manipulation;
 }

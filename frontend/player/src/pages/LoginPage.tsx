@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Button } from '../components/ui/button';
 
 /**
  * Landing page for OAuth2 returns (/player/login?from=oauth2#oauth2_data=...).
@@ -59,23 +60,20 @@ export default function LoginPage() {
 
   if (error) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4">
+      <div className="min-h-screen flex items-center justify-center p-4 pt-16">
         <div className="text-center space-y-4">
-          <p className="text-red-400">{error}</p>
-          <button
-            onClick={() => navigate('/join')}
-            className="text-indigo-400 hover:underline text-sm"
-          >
+          <p className="text-danger-fg bg-danger-subtle rounded-md px-3 py-2">{error}</p>
+          <Button variant="ghost" className="w-full" onClick={() => navigate('/join')}>
             ← Back to join
-          </button>
+          </Button>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
-      <p className="text-slate-400">Signing in…</p>
+    <div className="min-h-screen flex items-center justify-center p-4 pt-16">
+      <p className="text-fg-muted">Signing in…</p>
     </div>
   );
 }
