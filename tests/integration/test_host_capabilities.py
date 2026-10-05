@@ -451,6 +451,24 @@ def test_host_manages_game_end_to_end(base_url, admin_token, make_host):
         num_id = _add_question(base_url, host, game_id, _NUM_Q)
         click_id = _add_question(base_url, host, game_id, _CLICK_Q)
 
+        # 2b. Edit scoring: widen the partial-credit tolerance. The edited value
+        #     also flows through the export -> import round-trip in step 8.
+        edited_answer_data = {**_NUM_Q["answer_data"], "partialCreditTolerance": 5}
+        r = httpx.put(
+            f"{base_url}/api/game/games/{game_id}/questions/{num_id}",
+            json={"answer_data": edited_answer_data},
+            headers=host_h,
+            timeout=10.0,
+        )
+        assert r.status_code == 200, f"Edit scoring failed ({r.status_code}): {r.text}"
+        assert r.json()["answer_data"] == edited_answer_data, r.text
+        stored = next(
+            q for q in _questions(base_url, host, game_id) if q["id"] == num_id
+        )
+        assert stored["answer_data"] == edited_answer_data, (
+            f"Scoring edit not persisted: {stored['answer_data']!r}"
+        )
+
         # 3. Shared visibility: a second host of the course sees it
         r = httpx.get(
             f"{base_url}/api/game/games", headers=_admin_headers(peer), timeout=10.0

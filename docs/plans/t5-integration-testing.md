@@ -452,6 +452,14 @@ Setup: `course_id = create_course(...)`, `host = make_host(course_id)`,
    201, and the response's `course_id` equals `course_id`.
 2. **Author the T7 types.** The host adds `_NUM_Q` and `_CLICK_Q` via
    `POST /api/game/games/{id}/questions` → 201 each. Record both ids.
+   - **2b. Edit scoring.** The host does `PUT /api/game/games/{id}/questions/{num_id}` with
+     `{"answer_data": ...}`: `_NUM_Q`'s full `answer_data` with `partialCreditTolerance` changed
+     from 3 to 5 → **200**, and the response's `answer_data` equals the edited dict. Then
+     `GET /api/game/games/{id}/questions` shows the question's `answer_data` equal to the edited
+     dict, so the edit persisted. This is T4's "edit … questions and their scoring" on the success
+     path (test 4 covers the rejected path). Because steps 4–8 read the questions after this edit,
+     the export → import round-trip in step 8 also shows the edited scoring configuration survives
+     the round trip.
 3. **Shared visibility.** `GET /api/game/games` as `peer` includes the game id, so a second host
    of the same course sees a game they didn't create.
 4. **Invalid reorder.** `POST /api/game/games/{id}/questions/reorder` with
