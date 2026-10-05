@@ -161,6 +161,23 @@ async def delete_session(
 # ---------------------------------------------------------------------------
 
 
+async def require_game_host(
+    game_id: int,
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> User:
+    """require_user plus HOST access to the path's game, as a dependency.
+
+    For routes that take a JSON body: FastAPI validates the body only after
+    dependencies resolve, so checking access here (rather than in the handler or
+    service) means an outsider gets 403, not a 422 that reveals the body's
+    validation rules (e.g. image constraints). The service-layer checks stay as
+    they are; this one only fixes the ordering.
+    """
+    await game_service.assert_host_can_use_game(db, user, game_id)
+    return user
+
+
 @router.get("/games", response_model=list[GameResponse])
 async def list_games(
     user: Annotated[User, Depends(require_user)],
@@ -220,7 +237,7 @@ async def get_game(
 async def update_game(
     game_id: int,
     body: GameUpdate,
-    user: Annotated[User, Depends(require_user)],
+    user: Annotated[User, Depends(require_game_host)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Game:
     game = await db.get(Game, game_id)
@@ -311,7 +328,7 @@ async def list_game_questions(
 async def create_game_question(
     game_id: int,
     body: QuestionCreate,
-    user: Annotated[User, Depends(require_user)],
+    user: Annotated[User, Depends(require_game_host)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Question:
     return await game_service.create_question(db, user, game_id, body)
@@ -322,7 +339,7 @@ async def update_game_question(
     game_id: int,
     question_id: int,
     body: QuestionUpdate,
-    user: Annotated[User, Depends(require_user)],
+    user: Annotated[User, Depends(require_game_host)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Question:
     try:
@@ -345,7 +362,7 @@ async def delete_game_question(
 async def reorder_game_questions(
     game_id: int,
     body: QuestionReorder,
-    user: Annotated[User, Depends(require_user)],
+    user: Annotated[User, Depends(require_game_host)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     await game_service.reorder_questions(db, user, game_id, body.order)
