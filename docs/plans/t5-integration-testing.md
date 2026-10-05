@@ -1,7 +1,8 @@
 # T5 — Integration Testing for T4 / T7 Host Capabilities
 
 > Spec produced by the Elephant design-discussion process (`design-discussion` → `write-spec`).
-> Goldfish-tested 2026-10-05; revised for findings A–H (see "Goldfish revisions" at the end).
+> Goldfish-tested twice on 2026-10-05; revised for round 1 findings A–H and round 2 findings A–F
+> plus minors (see the two "Goldfish revisions" sections at the end).
 > Owner: Giovanny Rodriguez. Branch: `feature/t5-integration-tests`
 > (synced with `main` at `cc5e14f`, which includes Leo's T5 commit `5ee2783`).
 
@@ -53,7 +54,7 @@ scenarios that need `--fast`).
 | 4 | `test_new_type_update_is_validated` | T7 "check whether update enforces the same structural validation as create" |
 | 5 | `test_host_manages_roster` | T4 roster management (add / deactivate via import, update) |
 | 6 | `test_outsider_denied_course_management` | T4 access control: a host of another course is denied everything course-scoped |
-| 7 | `test_multi_course_host_cannot_cross_courses` | T4 games tied to courses — regression test for the mismatch fix, plus roster-entry isolation |
+| 7 | `test_multi_course_host_cannot_cross_courses` | T4 games tied to courses — regression test for the mismatch fix, the guard's position after `assert_host_can_use_game`, plus roster-entry isolation |
 
 ### Why no additional T8 tests
 
@@ -154,9 +155,15 @@ Single-course hosts are protected only by the auto-select.
    minimal.
 
 **Why this exact ordering:**
-- **After the access checks.** An outsider (no HOST on the requested course or the game's course)
-  must still get **403**, not 409. Otherwise the 409 would tell them that game X belongs to some
-  other course. Test 6's `create_room` case enforces this.
+- **After the access checks.** A caller without HOST on the requested course, *or* without HOST
+  on the game's actual course, must still get **403**, not 409. Otherwise the 409 would tell them
+  that game X belongs to some other course. Two tests pin this, one per check:
+  - Test 6's `create-room` case: an outsider with no HOST on the requested course → 403 from
+    `assert_host_can_use_course`. On its own this does **not** prove the guard comes after
+    `assert_host_can_use_game`, because the first check already rejects.
+  - Test 7's `host_a_only` step: a HOST of course A only, requesting `(course_a, game_b)` → 403
+    from `assert_host_can_use_game`. If the guard were placed between the two access checks, this
+    caller would get 409 and the step fails. This is the assertion that pins the ordering.
 - **Before the room-limit count.** A mismatch reports the mismatch, not "Maximum of N concurrent
   rooms reached".
 - **Before Redis room allocation and MySQL session creation.** These are
@@ -179,9 +186,11 @@ committed:
    branch is green.
 2. **Red check (local, not committed).** Add test 7 to the file without the guard, and run
    `pytest tests/integration/test_host_capabilities.py::test_multi_course_host_cannot_cross_courses`.
-   It must fail at Part 1 step 2 (gets 201, expects 409). Save the failing assertion line.
-   Test 7 cleans up the session its unguarded request creates (see test 7, step 2), so the red
-   run leaves no room behind.
+   It must fail at Part 1 step 3 (`host_multi`'s mismatch request: gets 201, expects 409). Step 2
+   (`host_a_only` → 403) passes even without the guard, because `assert_host_can_use_game`
+   already rejects. Save the failing assertion line. Test 7's outer `finally` deletes the session
+   the unguarded request creates and contains no assertions, so the red run reports exactly that
+   failure and leaves no room behind.
 3. **Commit 2 — fix and regression test together.** Add the guard to `game_service.create_room`,
    keep test 7, and update the four context docs. With all of these in place the whole file
    passes. The commit message quotes the failing assertion from step 2, so the history shows the
@@ -191,6 +200,26 @@ committed:
 
 All of these use the existing module style: plain `httpx` calls, `timeout=10.0`, assertion
 messages that include `r.text`, and `_admin_headers(token)`.
+
+**Existing fixture scopes (checked in `conftest.py`, not assumed):**
+- `base_url` is `@pytest.fixture(scope="session")`, line 66.
+- `docker_stack` is `scope="session"`, line 100.
+- `admin_token` is `scope="session"`, line 134, and depends on `docker_stack` and `base_url`.
+- `game_setup` is function-scoped, line 175.
+
+A module-scoped fixture may depend on session-scoped fixtures, so `completed_session` (module
+scope) can take `base_url` and `admin_token` directly, and the design is unchanged. It must not
+take `make_host` or `game_setup`, which are function-scoped (pytest would raise
+`ScopeMismatch`). `tests/integration/pytest.ini` sets `asyncio_mode = auto`. That doesn't affect a
+**sync** fixture calling `asyncio.run`, because sync fixtures run outside any event loop.
+
+**How test modules reach the plain helpers.** `tests/integration/` is a package (it has an
+`__init__.py`), and the existing modules use a relative import from conftest:
+`test_game_flow.py:21` has `from .conftest import create_guest_tokens, create_questions,
+create_room`, and `test_image_questions.py:48` has `from .conftest import _admin_headers`.
+`test_host_capabilities.py` does the same:
+`from .conftest import _admin_headers, create_course, create_host_user`. Fixtures (`base_url`,
+`admin_token`, `make_host`) are requested by parameter name as usual, never imported.
 
 1. **`create_course(base_url, admin_token, name) -> int`** — a plain helper next to
    `create_room` and `create_guest_tokens`.
@@ -247,6 +276,17 @@ Shared constants at module top:
   quotes, because prompts are bleach-sanitized on write and HTML-embedded in the report.
 - For `run_game`, build a `GameScenario` from `tests/integration/engine/scoring.py`
   (`QuestionSpec`, `PlayerScript`, `GameScenario`) with the same two question specs.
+  `run_game(base_url, host_token, player_tokens, room_code, scenario)` is in
+  `tests/integration/engine/orchestrator.py:24`. Each `PlayerScript.responses[i]` is the
+  `answer_data` dict submitted for question `i`.
+- **Where the answer payload shapes come from.** `numeric_estimate` answers are `{"value": <number>}`
+  and `click_region` answers are `{"x": <0..1>, "y": <0..1>}`. The existing T7 scenario helpers
+  establish these shapes in `tests/integration/scenarios/all_question_types.py`: `_correct`
+  (line 241, e.g. line 254 `{"value": q.answer_data["correctValue"]}` and line 257
+  `{"x": target["x"], "y": target["y"]}`), `_wrong` (264), `_partial` (294) and `_any` (311). The
+  `TIERED_TYPES` scenario (line 466) runs them through `test_game_flow.py`. `_NUM_Q` and `_CLICK_Q`
+  deliberately use the same `answer_data` as that file's `NUM_ACCURACY` and `CLICK_ACCURACY`
+  specs, so the scoring rules have already been shown to work on the live stack.
 
 Every request uses `timeout=10.0`. Every assertion message includes the status code and `r.text`.
 
@@ -261,8 +301,30 @@ tests 1 and 2.
 - It is a sync fixture that runs the game with `asyncio.run(run_game(...))`. This avoids
   pytest-asyncio's loop-scope rules for module-scoped async fixtures. Tests 1 and 2 are sync.
 
-**Setup** (assert each step with a message naming the step, so a setup failure is obvious rather
-than showing up as unexplained errors in tests 1–2):
+**Structure — cleanup survives a setup failure.** With a yield fixture, an exception raised before
+the `yield` skips everything after it. So setup and the `yield` go inside **one `try/finally`**:
+
+- **Before the `try`**, initialize every cleanup handle to `None`: `session_id`, `game_id`,
+  `host_user_id` and `cohost_user_id`.
+- **Inside the `try`**, assign each handle the moment its resource is created successfully (that
+  is, right after the 201 or 200 assertion that returns its id), then continue. The `yield`
+  comes last, inside the `try`.
+- **The `finally`** runs both after a normal teardown and after a setup failure at any step,
+  including `run_game` failing mid-game. It cleans up whatever exists, using the admin token:
+  1. if `session_id` is not `None`: `DELETE /api/game/sessions/{session_id}`. This is the
+     **only** route that clears the room's Redis keys (`state.delete_room_state`), so it is
+     required even for a COMPLETED session. It works in any status, so a game that failed
+     IN_PROGRESS or a room left in LOBBY is cleared too.
+  2. if `game_id` is not `None`: `DELETE /api/admin/games/{game_id}`.
+  3. if `host_user_id` is not `None`: `DELETE /api/admin/users/{host_user_id}`; the same for
+     `cohost_user_id`.
+- **Each cleanup call is wrapped on its own** (`try/except Exception`, logging a warning with
+  the step name, and ignoring its status code). One failed cleanup step never stops the later
+  ones, and the `finally` itself never raises, so it never replaces the original setup error.
+- The course is never deleted (no route), and guests aren't either (see Cleanup).
+
+**Setup** (inside the `try`; assert each step with a message naming the step, so a setup failure
+is obvious rather than showing up as unexplained errors in tests 1–2):
 
 1. `course_id = create_course(base_url, admin_token, "T5 Downloads")`.
 2. Course host:
@@ -293,16 +355,9 @@ than showing up as unexplained errors in tests 1–2):
 **Yields** a dict: `session_id`, `room_code`, `course_id`, `game_id`, `host_token`,
 `cohost_token`, `guests` (a list of `{name, email, token}` in A, B order), and the two prompts.
 
-**Teardown** (admin token; each step runs even if an earlier one fails, e.g. via try/finally or
-by ignoring each step's status):
-
-1. `DELETE /api/game/sessions/{session_id}`. The admin passes the host-or-admin check. This is
-   the **only** route that clears the room's Redis keys (`state.delete_room_state`), so it is
-   required even for a COMPLETED session.
-2. `DELETE /api/admin/games/{game_id}`.
-3. `DELETE /api/admin/users/{host_user_id}` and `.../{cohost_user_id}`.
-4. Guest users are not deleted. There is no route for it besides the admin guest merge, and the
-   existing suite leaves its guests too.
+**Teardown** is the `finally` described under "Structure" above. The admin passes the
+host-or-admin check on the session delete. Guest users are not deleted: there is no route for it
+besides the admin guest merge, and the existing suite leaves its guests too.
 
 #### Test 1 — `test_host_downloads_completed_session(completed_session, base_url)`
 
@@ -353,9 +408,39 @@ The callers are:
 - For each non-404 denial, the body must not contain the CSV header (`Player,Q1`) or the HTML
   prompts. That is, no data leaks along with the error.
 - **In the two `same-course-cohost` cases only:** before the denied request, download the same
-  endpoint as the actual host (`host_token`) and keep the body. After the 403, download it as the
-  host again and assert the body is byte-for-byte identical (for `export`, the CSV; for `report`,
-  the HTML). This shows the denied co-host request did not change what the real host gets.
+  endpoint as the actual host (`host_token`) and reduce it to its *semantic content* (defined
+  below). After the 403, download it as the host again, reduce it the same way, and assert the
+  two are equal. This shows the denied co-host request did not change what the real host gets.
+
+**Why not byte-for-byte (checked in the source).** Neither download is byte-deterministic:
+- **Report:** `report_service.build_session_report` sets
+  `timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")` (line 514) and renders
+  it in the footer `<div class="rpt-footer">Generated by Buzzer · {timestamp}</div>` (line 571).
+  Two downloads that straddle a minute boundary differ. Its histogram is built from
+  `player_totals` values in dict insertion order, which comes from a score query with no
+  `ORDER BY` (lines 421–435).
+- **CSV:** `export_service.build_session_csv` loads `SessionScore` rows with no `ORDER BY`
+  (lines 37–40) and emits players in first-seen order (lines 42–48). MySQL doesn't guarantee that
+  order between queries. The header, the cell values and the question order (by `order_index`)
+  are deterministic.
+
+**The exact comparisons:**
+- **`export`:** parse with `csv.reader`. The semantic content is `(header, rows_by_player)`:
+  - `header` is the first row as a list;
+  - `rows_by_player` is a dict mapping each data row's `Player` cell to a tuple of its remaining
+    cells converted with `float()`.
+  
+  Assert the before and after values are equal. Row order is ignored.
+- **`report`:** the semantic content is a tuple of:
+  1. `re.findall(r'<div class="q-stats">(.*?)</div>', body)` — the per-question
+     "answered / correct" lines, in question order (questions are ordered by `order_index`);
+  2. `re.findall(r'<div class="stat-value">(.*?)</div>', body)` — Players, Average Score, High
+     Score, Max Possible, in that fixed order;
+  3. one `bool` per prompt: whether it appears in the body.
+  
+  Assert the before and after tuples are equal, and that list 1 has exactly 2 entries and list 2
+  has exactly 4, so the regexes can't trivially match nothing. The footer and the histogram are
+  deliberately left out.
 
 #### Test 3 — `test_host_manages_game_end_to_end(base_url, admin_token, make_host)`
 
@@ -378,7 +463,9 @@ Setup: `course_id = create_course(...)`, `host = make_host(course_id)`,
    `questions` is in the new order: `[click_region, numeric_estimate]` by `type`.
 7. **Import.** `POST /api/game/games/import` with
    `files={"file": ("export.json", json.dumps(bundle), "application/json")}` and
-   `data={"course_id": course_id}` → 201. Read the `game_id` from the response.
+   `data={"course_id": course_id}` → 201. Read the new id from the response's **`game_id`** field.
+   The host route returns exactly `{"game_id": game.id}` (`backend/app/routers/game.py:305`), not
+   `id`.
 8. **Round-trip check.** Read the imported game's questions sorted by `order_index`. For each
    position, `type`, `grading_type`, `config` and `answer_data` equal the originals exactly. This
    covers `target`, the radii, the tolerances, `correctValue`, the ratios and `config.image`. A
@@ -458,8 +545,10 @@ column with `ids` equal to the action names, giving cases such as
 | `get-game` | `GET /api/game/games/{game_id}`, then also the listing check below |
 | `create-room` | `POST /api/game/rooms` with `{"course_id": course_id, "game_id": game_id}` |
 
-- The `create-room` case also guards the guard's ordering: it must be **403**, never the new 409.
-  Afterwards, the outsider's `GET /api/game/my-sessions` is `[]`.
+- The `create-room` case must be **403**, never the new 409. Afterwards, the outsider's
+  `GET /api/game/my-sessions` is `[]`. This pins only the guard's position after
+  `assert_host_can_use_course`. Its position after `assert_host_can_use_game` is pinned by test 7
+  (`host_a_only`).
 - **Listing check, in the `get-game` case only:** after the 403 on the single game, the outsider's
   `GET /api/game/games` → 200 and does not include `game_id`. Listing filters games rather than
   returning 403, so this is the listing-level counterpart of the single-game denial. No other
@@ -469,41 +558,81 @@ column with `ids` equal to the action names, giving cases such as
 
 Setup:
 - `course_a`, `course_b` via `create_course`;
-- the admin creates `game_a` in A and `game_b` in B (deleted in `finally`);
-- `host = make_host(course_a, course_b)`, a HOST of both, so access checks pass and only the
-  course binding stands between the host and a cross-course room.
+- the admin creates `game_a` in A and `game_b` in B;
+- `host_multi = make_host(course_a, course_b)`: a HOST of **both** courses, so both access checks
+  pass and only the course binding stands between this host and a cross-course room. Used for
+  the mismatch regression and Part 3.
+- `host_a_only = make_host(course_a)`: a HOST of **course A only**. Used for the ordering check
+  in Part 1 step 2.
 
-**Part 1 — rejected cross-course room, with no side effects.**
-1. Before: `sessions_before = GET /api/game/my-sessions` (host token) — must be `[]`, since this
-   is a fresh user. `rooms_before = GET /api/health` → `activeRooms`.
-2. `POST /api/game/rooms` with `{"course_id": course_a, "game_id": game_b}` → **409**. Body
-   `error == "CONFLICT"`; `message` mentions the game/course mismatch. **Before** asserting the
-   status, if the response is 201 (the unguarded backend), record its `session_id` so the test's
-   `finally` deletes it. Without this, the red run in "Commits" would leave a LOBBY room behind.
-3. **MySQL, no side effect:** `GET /api/game/my-sessions` is still `[]`. Every session records
-   `host_user_id`, so a leaked `game_sessions` row would appear here.
-4. **Redis, no side effect:** `GET /api/health` → `activeRooms == rooms_before`. `activeRooms`
-   counts every `room:*` key, so a leaked `set_room_state` would increase it.
+This adds no test function and no parametrized case. Test 7 is still one test.
+
+**Structure — one outer `try/finally`, cleanup only.**
+- Before the `try`: `created_session_ids: list[str] = []` and `created_game_ids: list[int] = []`.
+- The `try` starts **before the game creation** and covers every step below (Parts 1–3). Any
+  request that could create a session is therefore inside it, including the red run's unguarded
+  201.
+- **Every `POST /api/game/rooms` in this test**, whatever status it is *expected* to return,
+  records the session before asserting anything: `if r.status_code == 201:
+  created_session_ids.append(r.json()["session_id"])`. That covers steps 2, 3 and 6. Each game id
+  is appended to `created_game_ids` right after its 201.
+- **The `finally` cleans up and never asserts:**
+  1. for every id in `created_session_ids`: `DELETE /api/game/sessions/{id}` with the **admin**
+     token (the admin passes the host-or-admin check whichever host created it);
+  2. for every id in `created_game_ids`: `DELETE /api/admin/games/{id}`.
+  
+  Each call is wrapped on its own (`try/except Exception`, ignoring the status code, so a 404 on
+  a session already deleted on the success path is fine), so one failure never skips the rest.
+  No `assert` and nothing that can raise reaches the end of the `finally`. The original failure,
+  for example the red run's "expected 409, got 201", is always the one pytest reports.
+- `make_host`'s own teardown deletes both host users after the test, so after the sessions.
+
+**Part 1 — rejected cross-course rooms, with no side effects.**
+1. Before: `GET /api/game/my-sessions` for **both** `host_multi` and `host_a_only` — each must be
+   `[]`, since they are fresh users. `rooms_before = GET /api/health` → `activeRooms`.
+2. **Ordering check: authorized for the requested course, not for the game's course.**
+   `host_a_only` does `POST /api/game/rooms` with `{"course_id": course_a, "game_id": game_b}` →
+   **403**, `error == "FORBIDDEN"`. It must not be 409.
+   - `assert_host_can_use_course(course_a)` passes for this host, so the 403 can only come from
+     `assert_host_can_use_game(game_b)`.
+   - If the mismatch guard were moved ahead of that check, this host would get a 409 and learn
+     that `game_b` belongs to another course. This step is what pins the guard after **both**
+     access checks.
+   - It passes with or without the guard, so it doesn't change the red run's failure point.
+3. **The mismatch regression.** `host_multi` does `POST /api/game/rooms` with
+   `{"course_id": course_a, "game_id": game_b}` → **409**.
+   - The body has `error == "CONFLICT"`, and `"does not belong to course"` is a substring of
+     `message`. That is the stable part of the guard's message,
+     `f"Game {game_id} does not belong to course {course_id}"`.
+   - On the unguarded backend this request returns 201. Its session was already recorded (see
+     Structure), and this assertion is the red run's intended failure.
+4. **MySQL, no side effect:** `GET /api/game/my-sessions` is still `[]` for both `host_multi` and
+   `host_a_only`. Every session records `host_user_id`, so a leaked `game_sessions` row would
+   appear here.
+5. **Redis, no side effect:** `GET /api/health` → `activeRooms == rooms_before`. `activeRooms`
+   counts every `room:*` key, so a leaked `set_room_state` from step 2 or 3 would increase it.
 
 **Part 2 — positive control (matching pair).** This proves both side-effect checks can actually
 detect a room, so Part 1's checks are not trivially true.
-5. `POST /api/game/rooms` with `{"course_id": course_a, "game_id": game_a}` → **201**. Keep
-   `session_id` and `room_code`.
-6. `GET /api/game/my-sessions` now has exactly one entry, with that `session_id` and
-   `status == "LOBBY"`. `activeRooms == rooms_before + 1`.
-7. `GET /api/game/rooms/{room_code}` → `course_id == course_a`.
-8. In a `finally`, `DELETE /api/game/sessions/{session_id}` (host token; the host owns it) → 204,
-   for this session and any session recorded in step 2.
-   Then `activeRooms == rooms_before` again, which also shows that the cleanup path really clears
-   Redis.
+
+6. `host_multi` does `POST /api/game/rooms` with `{"course_id": course_a, "game_id": game_a}` →
+   **201** (the session is recorded first, as above). Keep `session_id` and `room_code`.
+7. `GET /api/game/my-sessions` (`host_multi`) now has exactly one entry, with that `session_id`
+   and `status == "LOBBY"`. `activeRooms == rooms_before + 1`.
+8. `GET /api/game/rooms/{room_code}` → `course_id == course_a`.
+9. **Explicit delete on the success path (not in the `finally`).** `host_multi` does
+   `DELETE /api/game/sessions/{session_id}` → **204** (the host owns it). Then
+   `GET /api/health` → `activeRooms == rooms_before`. This shows the cleanup path really clears
+   Redis. The `finally` will try this delete again and get a 404, which it ignores.
 
 **Part 3 — roster entry isolation, same two-course host.**
-9. The admin imports one roster row into A (`POST /api/game/courses/{course_a}/roster/import`
-   with the admin token), then lists A's roster to record the entry id and its `full_name`.
-10. The host does `PATCH /api/game/courses/{course_b}/roster/{a_entry_id}` with
+
+10. The admin imports one roster row into A (`POST /api/game/courses/{course_a}/roster/import`
+    with the admin token), then lists A's roster to record the entry id and its `full_name`.
+11. `host_multi` does `PATCH /api/game/courses/{course_b}/roster/{a_entry_id}` with
     `{"full_name": "Wrong Course"}` → **404**. The route looks entries up by
     `(roster_id, course_id)` together.
-11. A's roster, listed by the admin, still shows the original `full_name`.
+12. A's roster, listed by the admin, still shows the original `full_name`.
 
 **Caveat on the Redis check:** `activeRooms` is global. The before/after equality is sound because
 the integration suite runs serially. In theory a room left over from an earlier run, or from an
@@ -539,6 +668,7 @@ carries a `uuid4().hex[:8]` tag.
 | Guest access to rooms | **Intended behavior, not tested further.** A guest may join any LOBBY/IN_PROGRESS room with its code: the code is the permission, and guests have no course. Guests are denied every host and admin API (Leo's tests; test 2 for downloads). |
 | HTML report snapshots or chart markup; the Canvas CSV format | Brittle and/or not T4. The Canvas format is admin-only. |
 | Host UI filtering the quiz dropdown by course | A frontend change; see Known open risks. |
+| The mismatch guard running **before the room-limit check** | Exercising it directly would mean filling `MAX_ROOMS` (50) with live LOBBY rooms in the shared dev stack, then showing a mismatch still gets 409 rather than "Maximum of 50 concurrent rooms reached". That is slow, it disrupts any other use of the stack, and it leaves 50 rooms to clean up for one ordering property. This ordering is instead set by the implementation (the guard sits right after the two access checks, before `redis.keys("room:*")`, per "The change" above) and recorded in `backend/app/services/CLAUDE.md`'s `create_room` entry (Verification 8). Code review checks it. Test 7's Redis no-side-effect check does cover the related property that the guard runs before any Redis or MySQL write. |
 
 ### Runtime budget
 
@@ -577,12 +707,25 @@ plain HTTP. Expect a few seconds on top of the baseline. No `--fast`-dependent t
    test 3: 1, test 4: 2, test 5: 1, test 6: 6).
 3. **Red, then green** (see "Commits"): with test 7 added and no guard,
    `pytest tests/integration/test_host_capabilities.py::test_multi_course_host_cannot_cross_courses`
-   **fails** at Part 1 step 2 (gets 201, expects 409). Quote that failure in commit 2's message.
+   **fails** at Part 1 step 3 (`host_multi`: gets 201, expects 409); step 2 (`host_a_only` → 403)
+   has already passed. Quote that failure in commit 2's message. Afterwards `GET /api/health`
+   `activeRooms` must be back to its pre-run value: the outer `finally` deleted the leaked
+   session.
    Then add the guard (the backend runs with `--reload`; otherwise
    `docker compose restart backend`), and the whole file → **20 passed**.
 4. **No existing code or test changed:**
    - `git diff main -- tests/integration/test_image_questions.py tests/integration/test_game_flow.py
      tests/integration/scenarios tests/integration/engine tests/unit` must be empty.
+   - **Why `tests/unit` can stay untouched (checked, not assumed).** `tests/unit/` contains
+     only `test_auth.py` and `test_question_validation.py`. `grep -rn "create_room\|rooms\|game_service"
+     tests/unit` finds nothing. The only `db.get` mock is `test_auth.py:42`
+     (`mock_db.get = AsyncMock(return_value=mock_user)`), which is for the auth dependency and
+     never reaches `game_service.create_room`. `test_question_validation.py` covers question
+     schemas and question routes, not rooms. So no unit test calls the code the guard changes,
+     and the new `db.get(Game, game_id)` / `game.course_id != course_id` comparison can't break
+     one. The empty-diff rule for `tests/unit` holds. If a future unit test does mock
+     `create_room`, it must give the mocked `Game` a real `course_id` that matches the request.
+     A bare `MagicMock` attribute never equals an int, so the guard would raise.
    - `git diff main --numstat -- tests/integration/conftest.py` must show **0 deleted lines**.
      Reading `git diff main -- tests/integration/conftest.py` must show only `create_course`,
      `create_host_user` and `make_host` (plus any import line they need). No existing function,
@@ -629,3 +772,25 @@ plain HTTP. Expect a few seconds on top of the baseline. No `--fast`-dependent t
 | F — CSV `Player` column | Stated to be the guest's `display_name`. |
 | G — conftest unchecked | Verification 4: 0 deleted lines and additions-only review of `conftest.py`. |
 | H — readable ids | Explicit ids for tests 2, 4 and 6; expected counts now 19 → 20 new, 98 total. |
+
+## Goldfish revisions — round 2 (2026-10-05)
+
+The second fresh-session test found these. D, E, F and the minor items were settled by reading
+the source, not by assumption.
+
+| Finding | Change |
+|---|---|
+| A — test 6 didn't pin the guard after `assert_host_can_use_game` (its outsider fails check #1) | Test 7 now has two hosts: `host_multi` (A and B) and `host_a_only` (A). Part 1 step 2: `host_a_only` requests `(course_a, game_b)` → **403, not 409**, before `host_multi`'s 409. **No new test function or parametrized case**, so the counts are unchanged. The "Why this exact ordering" text and test 6's note now say which test pins which check. |
+| B — test 7 asserted inside `finally`, and the `finally`'s scope was unclear | One outer `try/finally` around all of test 7, starting before game creation. Every `POST /rooms` that returns 201 records its `session_id` before any assertion. The `finally` deletes the recorded sessions, then the games, each call wrapped on its own, with **no assertions**. The positive control deletes its session explicitly on the success path and then asserts `activeRooms == rooms_before`. The red run reports "expected 409, got 201". |
+| C — `completed_session` leaked everything if setup failed before `yield` | Handles initialized to `None` before the `try`, each assigned when its resource is created. Setup and `yield` sit inside one `try/finally`, which conditionally deletes the session (and its Redis state), then the game, then both host users, each wrapped so a failed step never skips the later ones. |
+| D — fixture scopes assumed | Checked: `base_url` and `admin_token` (and `docker_stack`) are `scope="session"` (`conftest.py` lines 66, 134, 100). A module-scoped `completed_session` may depend on them, so the design is unchanged. |
+| E — byte-for-byte comparison assumed determinism | Checked: the report footer carries `datetime.now()` to the minute (`report_service.py:514, 571`), and both builders read scores with no `ORDER BY`. Test 2's co-host cases now compare **semantic content**: for CSV, the header plus rows keyed by `Player` with float cells; for the report, the `q-stats` texts, the four `stat-value`s and whether each prompt is present, with counts sanity-checked. |
+| F — the guard might break mocked unit tests | Checked: no unit test references `create_room`, `/rooms` or `game_service`. The only `db.get` mock is in `test_auth.py`, for the auth dependency. The `tests/unit` empty-diff rule stands, with that justification recorded in Verification 4. |
+| Minor — 409 message | Assert the substring `"does not belong to course"`. |
+| Minor — import response field | Confirmed `{"game_id": ...}` (`routers/game.py:305`). |
+| Minor — helper imports | `from .conftest import _admin_headers, create_course, create_host_user`, matching `test_game_flow.py:21` and `test_image_questions.py:48`. |
+| Minor — T7 answer shapes | Cited `scenarios/all_question_types.py` `_correct`, `_wrong`, `_partial` and `_any`, and the `TIERED_TYPES` scenario. |
+| Minor — room-limit ordering | Added to "Intentionally excluded coverage", with the reason and how the ordering is checked instead. |
+
+Counts are unchanged: **20 new cases** (19 in commit 1, test 7 added in commit 2), and the full
+suite gives **98 passed, 2 skipped** against the 78 / 2 baseline.
