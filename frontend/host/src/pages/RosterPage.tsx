@@ -293,7 +293,7 @@ export default function RosterPage() {
   const inactive = entries.filter((e) => !e.is_active);
 
   return (
-    <div className="p-6 pt-16 max-w-5xl">
+    <div className="mx-auto w-full p-6 pt-16 max-w-5xl">
       <button
         onClick={() => navigate('/home')}
         className="flex items-center gap-2 text-fg-muted hover:text-fg text-sm mb-6"

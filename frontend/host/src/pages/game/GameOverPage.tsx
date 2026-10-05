@@ -64,15 +64,18 @@ export function buildBuckets(scores: number[], maxPossibleScore: number): Bucket
 
 function optionLabel(i: number) { return String.fromCharCode(65 + i); }
 
+// `label` is omitted where a header line above the bar already names the row (T9 R17).
 function AnswerBar({ label, count, total, correct, colorClass }: {
-  label: string; count: number; total: number; correct: boolean; colorClass: string;
+  label?: string; count: number; total: number; correct: boolean; colorClass: string;
 }) {
   const pct = total > 0 ? (count / total) * 100 : 0;
   return (
     <div className="flex items-center gap-3 text-xl">
-      <span className={cn('w-8 text-center font-bold shrink-0', correct ? 'text-success-fg' : 'text-fg-muted')}>
-        {label}
-      </span>
+      {label && (
+        <span className={cn('w-8 text-center font-bold shrink-0', correct ? 'text-success-fg' : 'text-fg-muted')}>
+          {label}
+        </span>
+      )}
       <div className="flex-1 h-6 bg-surface-sunken rounded overflow-hidden">
         <div
           className={cn('h-full rounded transition-all duration-500', colorClass)}
@@ -162,7 +165,6 @@ function QuestionCard({ item, index }: { item: HostQuestionSummaryItem; index: n
                 <span className={correct ? 'text-success-fg' : ''}><OptionDisplay opt={opt} /></span>
               </div>
               <AnswerBar
-                label={optionLabel(i)}
                 count={count}
                 total={totalPlayers}
                 correct={correct}
@@ -255,7 +257,6 @@ function QuestionCard({ item, index }: { item: HostQuestionSummaryItem; index: n
                     <span className={key === 'full' ? 'text-success-fg' : ''}>{label}</span>
                   </div>
                   <AnswerBar
-                    label={label[0]}
                     count={tierCounts[key]}
                     total={totalPlayers}
                     correct={key === 'full'}

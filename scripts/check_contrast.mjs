@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// T9 contrast check. Parses frontend/shared/theme/tokens.css, builds the four
-// token sets the cascade produces (light, dark, stage-light, stage-dark) and
+// T9 contrast check. Parses frontend/shared/theme/tokens.css, builds the two
+// token sets the cascade produces (light, dark; the stage sets went in R5) and
 // computes WCAG 2.1 contrast for every declared pair. Prints a Markdown table
 // and exits non-zero on any failure. Spec: docs/plans/t9-ui-theming.md §9.
 //
@@ -16,8 +16,6 @@ const TOKENS = path.join(ROOT, 'frontend', 'shared', 'theme', 'tokens.css');
 const SCOPES = {
   light: ':root, [data-theme="light"]',
   dark: '[data-theme="dark"]',
-  stage: '[data-surface="stage"]',
-  stageDark: '[data-theme="dark"] [data-surface="stage"]',
 };
 
 const normalise = (sel) => sel.replace(/\s+/g, ' ').replace(/\s*,\s*/g, ', ').trim();
@@ -67,8 +65,6 @@ for (const [k, tokens] of Object.entries(scoped)) {
 const sets = {
   light: { ...scoped.light },
   dark: { ...scoped.light, ...scoped.dark },
-  'stage-light': { ...scoped.light, ...scoped.stage },
-  'stage-dark': { ...scoped.light, ...scoped.dark, ...scoped.stage, ...scoped.stageDark },
 };
 
 const PAIRS = [];

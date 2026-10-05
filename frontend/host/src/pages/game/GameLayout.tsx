@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Outlet, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../lib/api';
+import { cn } from '../../lib/utils';
 import { QRCodeSVG } from 'qrcode.react';
 import { Button } from '../../components/ui/button';
 import { ThemeToggle } from '../../components/ui/ThemeToggle';
@@ -212,10 +213,11 @@ export default function GameLayout() {
     socketRef.current?.emit('host_lock_question', {});
   }, []);
 
-  // Every render path stays inside one data-surface="stage" wrapper so the stage tokens apply.
+  // Every render path stays inside one wrapper div. Gameplay uses the same paper theme as the
+  // rest of the app (T9 R5), so the wrapper has no data-surface.
   if (error) {
     return (
-      <div data-surface="stage" className="min-h-screen">
+      <div className="min-h-screen">
         <div className="min-h-screen flex items-center justify-center p-4">
           <div className="text-center space-y-4">
             <p className="text-heading-3 text-danger-fg">{error}</p>
@@ -235,17 +237,22 @@ export default function GameLayout() {
     <GameContext.Provider
       value={{ phase, roomCode: code, gameTitle, players, playerCount, currentQuestion, answeredCount, allAnswered, answerPhaseEnded, questionLocked, lockedTimerSeconds, questionResults, gameOver, autoAdvance, setAutoAdvance, emitAdvance, emitLockQuestion }}
     >
-      <div data-surface="stage" className="min-h-screen">
+      <div className="min-h-screen">
         <Outlet />
 
-        {/* Persistent join panel — always visible in the bottom-right corner */}
-        <div className="fixed bottom-4 right-4 flex flex-col items-center gap-2 bg-surface border border-border rounded-xl p-3 shadow-2">
-          <div className="bg-qr-plate rounded-md p-1.5">
+        {/* Persistent join panel. Top-right on the question screen, where the answer grid fills
+            the bottom of the screen (T9 R8); bottom-right everywhere else. Responsive at lg, the
+            breakpoint whose lg:px-44 gutter on the question screen reserves room for it (R14):
+            full QR card on large displays, a compact room-code pill (no QR) below lg. */}
+        <div className={cn(phase === 'question' ? 'fixed top-4 right-4' : 'fixed bottom-4 right-4', 'flex flex-row lg:flex-col items-center gap-2 bg-surface border border-border rounded-xl px-3 py-1.5 lg:p-3 shadow-2')}>
+          <div className="hidden lg:block bg-qr-plate rounded-md p-1.5">
             <QRCodeSVG value={playerJoinUrl} size={96} />
           </div>
-          <div className="text-center">
-            <p className="text-eyebrow uppercase text-fg-muted leading-none mb-1">Room Code</p>
-            <p className="text-heading-3 font-mono font-black tracking-widest text-fg leading-none">{code}</p>
+          <div className="flex items-center gap-2 lg:block lg:text-center">
+            <p className="text-eyebrow uppercase text-fg-muted leading-none lg:mb-1">
+              Room<span className="hidden lg:inline"> Code</span>
+            </p>
+            <p className="text-xl lg:text-heading-3 font-mono font-black tracking-widest text-fg leading-none">{code}</p>
           </div>
           <ThemeToggle />
         </div>

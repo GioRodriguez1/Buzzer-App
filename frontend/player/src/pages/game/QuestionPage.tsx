@@ -3,6 +3,7 @@ import { useGame } from './GameLayout';
 import { TimerBar } from '../../components/ui/TimerBar';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { ANSWER_TILE_BASE, FALSE_TILE, TRUE_TILE, answerLetter, answerTileColor } from '../../components/ui/answerTiles';
 import { cn } from '../../lib/utils';
 import type { ImageValue, OptionItem } from '../../types/game';
 
@@ -10,49 +11,16 @@ function toDataUri(image: ImageValue | null | undefined): string | undefined {
   return image ? `data:${image.contentType};base64,${image.data}` : undefined;
 }
 
-// Renders one option: its text, or its image (with its own load-failure state — unlike
-// ClickRegionCapture, nothing here handled a broken image before). Also tolerates a plain
-// string — a question saved before T8 shipped and never re-edited since.
-function OptionContent({ opt }: { opt: OptionItem }) {
-  const [failed, setFailed] = useState(false);
-  if (typeof opt === 'string') return <span>{opt}</span>;
-  if (opt.type === 'image') {
-    if (failed) {
-      return <span className="text-sm italic">Image failed to load</span>;
-    }
-    return (
-      // Light plate behind the image so transparent PNGs read on any tile.
-      <span className="rounded-sm bg-qr-plate/90 p-1 inline-flex">
-        <img
-          src={`data:${opt.contentType};base64,${opt.data}`}
-          onError={() => setFailed(true)}
-          alt=""
-          className="max-h-16 max-w-full rounded-md object-contain"
-        />
-      </span>
-    );
-  }
-  return <span>{opt.value}</span>;
-}
-
-// Answer tiles. Every class is spelled out in full so Tailwind generates all of them; index
-// into these arrays only, never build a class name from pieces.
-const TILE_BASE = 'rounded-2xl border-t-2 border-tile-edge/30 shadow-1 min-h-16 font-semibold text-lg';
-const TILE_CLASSES = [
-  'bg-tile-1 text-on-tile-1',
-  'bg-tile-2 text-on-tile-2',
-  'bg-tile-3 text-on-tile-3',
-  'bg-tile-4 text-on-tile-4',
-  'bg-tile-5 text-on-tile-5',
-  'bg-tile-6 text-on-tile-6',
-  'bg-tile-7 text-on-tile-7',
-  'bg-tile-8 text-on-tile-8',
-] as const;
-const TILE_GLYPHS = ['▲', '◆', '●', '■'] as const;
+// Answer tiles: coloured A/B/C/D… tiles, same mapping as the Host (components/ui/answerTiles.ts,
+// T9 R6/R7). Every class is a complete literal string so Tailwind generates all of them.
+const TILE_ENABLED = 'hover:brightness-110 motion-safe:active:scale-95';
 const TILE_DISABLED = 'saturate-50 brightness-75 cursor-not-allowed';
 
-function optionLabel(i: number): string {
-  return String.fromCharCode(65 + i); // A, B, C, … Z
+// Player MC tiles show only the letter (T9 R11); the answer text is on the Host screen. This is
+// the tile's accessible name, so screen-reader users still hear the answer.
+function optionAccessibleText(opt: OptionItem): string {
+  if (typeof opt === 'string') return opt;
+  return opt.type === 'image' ? 'image option' : opt.value;
 }
 
 // A canvas whose own pixel buffer is sized to the loaded image's aspect ratio, so the canvas's
@@ -164,7 +132,7 @@ export default function QuestionPage() {
   }
 
   const isDisabled = submitted || questionLocked;
-  const disabledClasses = isDisabled ? TILE_DISABLED : '';
+  const tileState = isDisabled ? TILE_DISABLED : TILE_ENABLED;
 
   const questionLabel = (
     <p className="text-eyebrow text-fg-muted text-center uppercase mb-1">
@@ -172,20 +140,9 @@ export default function QuestionPage() {
     </p>
   );
 
-  // Was never rendered anywhere in this file before T8 — confirmed by reading it — so this is
-  // new UI, not an addition to an existing block.
-  const promptBlock = (
-    <div className="text-center px-2 pb-1">
-      <p className="text-title text-fg">{currentQuestion.prompt}</p>
-      {currentQuestion.promptImage && (
-        <img
-          src={toDataUri(currentQuestion.promptImage)}
-          alt=""
-          className="mt-3 max-h-56 max-w-full mx-auto rounded-lg border border-border object-contain"
-        />
-      )}
-    </div>
-  );
+  // The question is shown on the Host screen, not here (T9 R15). It stays as a screen-reader-only
+  // heading so screen-reader users still hear what is being asked.
+  const promptBlock = <h1 className="sr-only">{currentQuestion.prompt}</h1>;
 
   const lockedMsg = (
     <p className="text-center text-warning-fg text-sm mt-4 font-semibold">
@@ -196,33 +153,34 @@ export default function QuestionPage() {
   if (currentQuestion.type === 'multiple_choice') {
     const options = currentQuestion.config.options ?? [];
     return (
-      <div className="mx-auto w-full max-w-md px-4 pt-16 pb-6 flex flex-col gap-3">
+      // Full-viewport layout (T9 R11): the answer grid takes all height left under the prompt.
+      <div className="mx-auto w-full max-w-2xl min-h-dvh px-4 pt-16 pb-4 flex flex-col gap-3">
         <div className="pb-2">
           {questionLabel}
           <TimerBar key={currentQuestion.questionId} totalSeconds={currentQuestion.timeLimitSeconds} paused={questionLocked} />
         </div>
         {promptBlock}
-        {options.map((opt, i) => (
-          <button
-            key={i}
-            disabled={isDisabled}
-            aria-disabled={isDisabled || undefined}
-            onClick={() => submit({ selectedIndex: i })}
-            className={cn(
-              TILE_BASE,
-              'w-full flex items-center gap-4 px-5 py-4 text-left transition-transform',
-              TILE_CLASSES[i % 8],
-              disabledClasses,
-              !isDisabled && 'motion-safe:active:scale-95'
-            )}
-          >
-            <span className="flex items-center gap-2 shrink-0">
-              <span className="text-xl" aria-hidden="true">{TILE_GLYPHS[i % 4]}</span>
-              <span className="text-2xl font-black w-8">{optionLabel(i)}</span>
-            </span>
-            <OptionContent opt={opt} />
-          </button>
-        ))}
+        <div className="grid grid-cols-2 auto-rows-fr gap-3 flex-1 min-h-[45dvh]">
+          {options.map((opt, i) => (
+            <button
+              key={i}
+              disabled={isDisabled}
+              aria-disabled={isDisabled || undefined}
+              aria-label={`${answerLetter(i)}: ${optionAccessibleText(opt)}`}
+              onClick={() => submit({ selectedIndex: i })}
+              className={cn(
+                ANSWER_TILE_BASE,
+                'flex items-center justify-center transition-[transform,filter]',
+                answerTileColor(i),
+                tileState
+              )}
+            >
+              <span aria-hidden="true" className="font-black leading-none text-[clamp(4rem,22vw,8rem)]">
+                {answerLetter(i)}
+              </span>
+            </button>
+          ))}
+        </div>
         {submitted && <p className="text-center text-fg-muted text-sm mt-4">Answer submitted — waiting for results…</p>}
         {!submitted && questionLocked && lockedMsg}
       </div>
@@ -240,11 +198,10 @@ export default function QuestionPage() {
           aria-disabled={isDisabled || undefined}
           onClick={() => submit({ selectedValue: true })}
           className={cn(
-            TILE_BASE,
-            'bg-tile-4 text-on-tile-4 min-h-24 text-heading-2',
-            disabledClasses,
-            'w-full flex items-center justify-center gap-3 transition-transform',
-            !isDisabled && 'motion-safe:active:scale-95'
+            ANSWER_TILE_BASE,
+            TRUE_TILE,
+            'min-h-24 text-heading-2 w-full flex items-center justify-center gap-3 transition-[transform,filter]',
+            tileState
           )}
         >
           <span aria-hidden="true">✓</span> True
@@ -254,11 +211,10 @@ export default function QuestionPage() {
           aria-disabled={isDisabled || undefined}
           onClick={() => submit({ selectedValue: false })}
           className={cn(
-            TILE_BASE,
-            'bg-tile-1 text-on-tile-1 min-h-24 text-heading-2',
-            disabledClasses,
-            'w-full flex items-center justify-center gap-3 transition-transform',
-            !isDisabled && 'motion-safe:active:scale-95'
+            ANSWER_TILE_BASE,
+            FALSE_TILE,
+            'min-h-24 text-heading-2 w-full flex items-center justify-center gap-3 transition-[transform,filter]',
+            tileState
           )}
         >
           <span aria-hidden="true">✗</span> False
@@ -321,39 +277,50 @@ export default function QuestionPage() {
   if (currentQuestion.type === 'multi_select') {
     const options = currentQuestion.config.options ?? [];
     return (
-      <div className="mx-auto w-full max-w-md px-4 pt-16 pb-6 flex flex-col gap-3">
+      // Same full-viewport, letter-only layout as multiple choice (T9 R12); Submit sits below the grid.
+      <div className="mx-auto w-full max-w-2xl min-h-dvh px-4 pt-16 pb-4 flex flex-col gap-3">
         <div className="pb-2">
           {questionLabel}
           <TimerBar key={currentQuestion.questionId} totalSeconds={currentQuestion.timeLimitSeconds} paused={questionLocked} />
         </div>
         {promptBlock}
         <p className="text-center text-fg-muted text-sm">Select all that apply</p>
-        {options.map((opt, i) => {
-          const isSelected = selectedIndices.has(i);
-          return (
-            <button
-              key={i}
-              disabled={isDisabled}
-              aria-disabled={isDisabled || undefined}
-              aria-pressed={isSelected}
-              onClick={() => toggleIndex(i)}
-              className={cn(
-                'w-full min-h-16 flex items-center gap-4 rounded-2xl px-5 py-4 text-left font-semibold text-lg transition-transform',
-                isSelected ? 'bg-primary text-on-primary' : 'bg-surface border border-border-strong text-fg',
-                disabledClasses,
-                !isDisabled && 'motion-safe:active:scale-95'
-              )}
-            >
-              <span className={cn(
-                'text-xl font-black w-8 shrink-0 flex items-center justify-center rounded-md border-2 transition-colors',
-                isSelected ? 'border-on-primary bg-on-primary text-primary' : 'border-border-strong text-fg-muted'
-              )}>
-                {isSelected ? '✓' : optionLabel(i)}
-              </span>
-              <OptionContent opt={opt} />
-            </button>
-          );
-        })}
+        <div className="grid grid-cols-2 auto-rows-fr gap-3 flex-1 min-h-[40dvh]">
+          {options.map((opt, i) => {
+            const isSelected = selectedIndices.has(i);
+            return (
+              <button
+                key={i}
+                disabled={isDisabled}
+                aria-disabled={isDisabled || undefined}
+                aria-pressed={isSelected}
+                aria-label={`${answerLetter(i)}: ${optionAccessibleText(opt)}`}
+                onClick={() => toggleIndex(i)}
+                className={cn(
+                  ANSWER_TILE_BASE,
+                  'relative flex items-center justify-center transition-[transform,filter]',
+                  answerTileColor(i),
+                  // Selection ring in fg, drawn outside the tile against the canvas (≥13:1, both themes).
+                  isSelected && 'ring-4 ring-fg',
+                  // After submit/lock, selected options keep full colour and the ring so the pick stays visible.
+                  isDisabled ? (isSelected ? 'cursor-not-allowed' : TILE_DISABLED) : TILE_ENABLED
+                )}
+              >
+                <span aria-hidden="true" className="font-black leading-none text-[clamp(4rem,22vw,8rem)]">
+                  {answerLetter(i)}
+                </span>
+                {isSelected && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-2 right-2 flex h-9 w-9 items-center justify-center rounded-full bg-fg text-canvas text-xl font-black"
+                  >
+                    ✓
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
         {!submitted && !questionLocked && (
           <Button
             disabled={selectedIndices.size === 0}

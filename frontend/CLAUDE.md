@@ -14,7 +14,7 @@ TypeScript + Vite + Tailwind project with its own `package.json`, lockfile and `
 There is no `frontend/`-level `package.json` and no shared package or workspace. Besides the three
 app folders, the only thing here is `shared/theme/` (T9), three dependency-free files every app
 consumes by relative path: `tokens.css` (the semantic colour tokens for light/dark paper and the
-gameplay "stage", plus the global focus outline; the **only** file allowed to contain colour
+answer-tile colours `tile-*`; the gameplay "stage" scopes were removed in T9 R5, plus the global focus outline; the **only** file allowed to contain colour
 literals), `tailwind-preset.ts` (replaces Tailwind's colour palette and radius scale with those
 tokens, adds the Notion type scale and `shadow-1`/`-2`) and `theme.ts` (read/set/subscribe to
 `<html data-theme>`, persisted in `localStorage['buzzer-theme']`). Spec:

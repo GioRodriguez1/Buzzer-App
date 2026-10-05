@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Plus, List, Upload, Trash2, Pencil } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowLeft, Plus, List, Upload, Trash2, Pencil } from 'lucide-react';
 import { api } from '../lib/api';
-import { Button } from '../components/ui/button';
+import { Button, buttonClasses } from '../components/ui/button';
 import { Card, CardContent, CardHeader } from '../components/ui/card';
 import { Input } from '../components/ui/input';
 import { Select } from '../components/ui/select';
 import { Textarea } from '../components/ui/textarea';
+import { cn } from '../lib/utils';
 
 interface Course {
   id: number;
@@ -147,7 +148,10 @@ export default function GamesPage() {
   }
 
   return (
-    <div className="p-6 pt-16 max-w-4xl">
+    <div className="mx-auto w-full p-6 pt-16 max-w-4xl">
+      <Link to="/home" className={cn(buttonClasses({ variant: 'ghost', size: 'sm' }), '-ml-3 mb-4')}>
+        <ArrowLeft size={14} aria-hidden="true" /> Back to Home
+      </Link>
       <div className="flex items-center justify-between mb-6">
         <h2 className="text-heading-2 text-fg">Games</h2>
         <div className="flex gap-2">

@@ -85,7 +85,7 @@ const preset = {
         'body-sm': ['15px', { lineHeight: '1.33' }],
         caption: ['14px', { lineHeight: '1.43' }],
         eyebrow: ['12px', { lineHeight: '1.33', letterSpacing: '0.125px', fontWeight: '600' }],
-        'stage-question': ['clamp(2.5rem, 3.6vw, 4.5rem)', { lineHeight: '1.1', letterSpacing: '-1px', fontWeight: '700' }],
+        'stage-question': ['clamp(1.75rem, min(3vw, 5.5vh), 3.5rem)', { lineHeight: '1.1', letterSpacing: '-1px', fontWeight: '700' }],
       },
       boxShadow: {
         1: 'var(--shadow-1)',

@@ -10,10 +10,9 @@
  * Scopes:
  *   1. :root, [data-theme="light"]               light paper
  *   2. [data-theme="dark"]                       dark paper
- *   3. [data-surface="stage"]                    gameplay stage, light theme
- *   4. [data-theme="dark"] [data-surface="stage"] gameplay stage, dark theme
- * Scopes 3 and 4 declare every stage-table token; *-solid, on-*, tile-*,
- * on-tile-*, tile-edge, qr-plate and the shadows inherit from the html theme.
+ * Every route in all three apps uses these (the gameplay "stage" scopes were
+ * removed in T9 R5). The dark scope overrides only what differs; *-solid,
+ * on-*, tile-*, on-tile-*, tile-edge and qr-plate are shared by both themes.
  */
 
 :root,
@@ -125,64 +124,6 @@
     rgba(0, 0, 0, 0.15) 0 23px 52px;
 }
 
-[data-surface="stage"] {
-  color-scheme: dark;
-
-  --canvas: 33 49 131;
-  --surface: 46 62 147;
-  --surface-sunken: 26 39 107;
-  --border: 74 88 159;
-  --border-strong: 142 152 208;
-
-  --fg: 255 255 255;
-  --fg-secondary: 228 231 250;
-  --fg-muted: 199 205 242;
-  --fg-disabled: 139 148 201;
-
-  --primary: 255 255 255;
-  --primary-hover: 228 231 250;
-  --on-primary: 33 49 131;
-  --primary-subtle: 61 78 168;
-  --link: 199 205 242;
-  --focus: 242 194 48;
-
-  --success-fg: 111 220 140;
-  --danger-fg: 255 161 152;
-  --warning-fg: 255 183 102;
-  --success-subtle: 23 61 82;
-  --danger-subtle: 74 33 83;
-  --warning-subtle: 69 48 77;
-}
-
-[data-theme="dark"] [data-surface="stage"] {
-  color-scheme: dark;
-
-  --canvas: 20 26 69;
-  --surface: 30 37 87;
-  --surface-sunken: 15 20 54;
-  --border: 52 61 120;
-  --border-strong: 125 134 194;
-
-  --fg: 255 255 255;
-  --fg-secondary: 228 231 250;
-  --fg-muted: 199 205 242;
-  --fg-disabled: 110 119 176;
-
-  --primary: 255 255 255;
-  --primary-hover: 228 231 250;
-  --on-primary: 33 49 131;
-  --primary-subtle: 43 52 115;
-  --link: 199 205 242;
-  --focus: 242 194 48;
-
-  --success-fg: 111 220 140;
-  --danger-fg: 255 161 152;
-  --warning-fg: 255 183 102;
-  --success-subtle: 17 48 58;
-  --danger-subtle: 58 24 56;
-  --warning-subtle: 53 38 56;
-}
-
 @layer base {
   html,
   body {
@@ -198,11 +139,6 @@
 
   :focus:not(:focus-visible) {
     outline: none;
-  }
-
-  [data-surface="stage"] {
-    background: rgb(var(--canvas));
-    color: rgb(var(--fg));
   }
 
   /* Same selector as preflight's (which hard-codes gray-400); emitted after it, so it wins. */

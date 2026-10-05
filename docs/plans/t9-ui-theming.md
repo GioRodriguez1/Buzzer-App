@@ -31,6 +31,9 @@ AA. T9 (see `instructions.md`) requires:
 
 The design direction is the Notion spec (warm paper canvas, near-black Inter, one structural blue,
 hairlines and faint shadows, a single deep-indigo "night" band), with live gameplay kept energetic.
+**Revised after manual testing (R1–R9, below):** the night band is gone (R5). Host, Player and
+Admin share one neutral paper theme (light and dark) on every route, and the answer choices are
+the one place with strong game colours (R6).
 
 ## Technical Plan
 
@@ -42,13 +45,15 @@ hairlines and faint shadows, a single deep-indigo "night" band), with live gamep
    `index.html` sets it before first paint. **Decided:** the toggle is two-state Light/Dark with no
    "System" option in the UI. First visit follows `prefers-color-scheme`. Nothing is stored until
    the user clicks the toggle; after that the stored choice wins.
-3. **Gameplay is a "stage"**: an element with `data-surface="stage"` re-points the same semantic
-   tokens to a deep-indigo night palette. Everything under `/game/:code/*` in Host and Player is
-   on stage. Everything else (login, join, home, management, all of Admin) is on Notion "paper".
-   Components never know which surface they are on; the CSS cascade re-skins them.
-4. **Answer tiles** get a dedicated 8-colour tile palette (deepened Notion sticker hues), each with
-   a contrast-checked label colour, a raised edge, and a shape glyph, so colour is never the only
-   cue.
+3. **One surface everywhere (R5).** Every route in all three apps, including Host and Player
+   gameplay, uses the paper tokens of the current theme. *(Originally gameplay was a "stage": a
+   `data-surface="stage"` element re-pointed the tokens to a deep-indigo palette. R4 removed it
+   from Player and R5 from Host; the stage token blocks were deleted from `tokens.css`.)*
+4. **Answer tiles are the colour (R6).** Answer choices use the `tile-*` tokens with a fixed
+   letter → colour mapping shared by Host and Player: A blue (`tile-2`), B green (`tile-4`),
+   C orange (`tile-6`), D red (`tile-1`), then E purple (`tile-5`), F pink (`tile-7`), G teal
+   (`tile-8`), H gold (`tile-3`), repeating after H. Each tile shows its letter (A, B, C, …;
+   no shape glyphs since R7), so colour is never the only cue. *(R4 briefly made tiles neutral.)*
 5. **React components stay per app**, matching the repo's existing convention. Admin's and Host's
    shared primitives stay byte-identical. Each app gets a `ThemeToggle` plus retokened and new
    primitives. Button styling is exposed as a class helper, `buttonClasses({ variant, size })`, so
@@ -56,7 +61,7 @@ hairlines and faint shadows, a single deep-indigo "night" band), with live gamep
 6. **Two guard scripts, both dependency-free Node (`.mjs`)** so they run identically on macOS
    (bash 3.2, BSD/ugrep `grep`), Linux and CI: one rejects raw palette utilities, colour literals,
    `dark:` variants and leftover focus rings; one computes WCAG contrast for every declared token
-   pair in all four token sets. Together with `npm run build`, these are the safety net (there are
+   pair in both token sets (light, dark; four sets until R5 removed the stage). Together with `npm run build`, these are the safety net (there are
    no frontend tests).
 7. **`cn()` learns the new class names.** Each app's `tailwind-merge` is configured with the custom
    font sizes and shadows, or it silently deletes colour classes (see §3a).
@@ -70,7 +75,7 @@ hairlines and faint shadows, a single deep-indigo "night" band), with live gamep
 | Copy tokens/preset into each app | Matches the repo's "share conventions, not code" habit, but three copies of every colour drift. **Decided** by the user: one shared folder. |
 | Shared React components in `frontend/shared/` | Files there cannot resolve `react` / `lucide-react` / `clsx`: the only `node_modules` above them is the repo root's, which has just `concurrently` (**Confirmed**). Fixing that means a workspace or `resolve.dedupe` changes. The shared folder therefore holds only dependency-free files. |
 | Full-colour takeover per question (Kahoot-like) | Highest energy, but it abandons the Notion direction and makes 4.5:1 in two themes very hard. The user chose the stage band instead. |
-| Gameplay on plain paper with only loud tiles | Most cohesive but least "game show". Rejected by the user. |
+| Gameplay on plain paper with only loud tiles | Most cohesive but least "game show". Rejected by the user at design time. *(Adopted after manual testing: R4 moved Player to paper, R5 moved Host to paper, and R6 made the tiles the colourful element, so this is now the design.)* |
 | Tri-state toggle (Light/Dark/System) | Gives a way back to following the OS, but adds a less obvious control. **Decided** by the user: two-state. |
 | Google Fonts `<link>` / system font stack | Google Fonts needs internet access to a third party from every student phone and the projector. The system stack loses the Notion look. **Decided** by the user: self-host Inter. |
 | Playwright screenshot script | Reproducible, but heavy setup. **Decided** by the user: manual capture, with an exact shot list (below). |
@@ -102,6 +107,16 @@ screenshots, and the context-hierarchy sync.
   style gets one (the global rule in §1 gives it automatically).
 
 ## Detailed Implementation
+
+> **R5 reading note (applies to every section below).** The stage was removed after manual
+> testing. Wherever §2, §4, §7, §8 or §9 describe `data-surface="stage"`, the two stage scopes in
+> `tokens.css`, the stage token table, "on stage" colours (white `primary` pill, gold focus,
+> indigo canvas) or the `stage-light` / `stage-dark` contrast sets, that text is **historical**.
+> Current state: `tokens.css` has two scopes (light, dark); `check_contrast.mjs` builds two sets,
+> 90 pairs; neither `GameLayout` sets `data-surface`. What still applies on Host `/game/*`
+> routes, now on paper: the readability sizing (text ≥20px except the corner "Room Code" label,
+> `Button size="xl"`, `Badge size="lg"`), the results-bar, heatmap-ring and legend rules, the
+> corner panel and the toggle placement.
 
 ### 0. Before-screenshots (first, before any file changes)
 
@@ -202,7 +217,7 @@ Three files, none importing anything:
   `display-2` 54/1.04/−1.875px/700, `heading-1` 40/1.1/−1px/700, `heading-2` 26/1.23/−0.625px/700,
   `heading-3` 22/1.27/−0.25px/700, `title` 20/1.4/−0.125px/600, `body` 16/1.5, `body-sm` 15/1.33,
   `caption` 14/1.43, `eyebrow` 12/1.33/+0.125px/600.
-  - Plus `stage-question`: `clamp(2.5rem, 3.6vw, 4.5rem)` / 1.1 / −1px / 700, for Host on a projector.
+  - Plus `stage-question`: `clamp(1.75rem, min(3vw, 5.5vh), 3.5rem)` / 1.1 / −1px / 700, for Host on a projector (R13; was `clamp(2.5rem, 3.6vw, 4.5rem)`). The `5.5vh` term shrinks it on short screens; 1.75rem = 28px keeps the ≥20px stage rule. Used only by Host `game/QuestionPage.tsx`.
   - Tailwind's default sizes (`text-sm` … `text-8xl`) remain available.
 - `theme.borderRadius` is **replaced** with the Notion scale: `none` 0, `DEFAULT` 4px, `xs` 4px,
   `sm` 5px, `md` 8px, `lg` 12px, `xl` 16px, `2xl` 20px (game tiles only), `full` 9999px.
@@ -362,12 +377,12 @@ Ratios are against the token's intended background, measured during design.
 | `success-subtle` / `danger-subtle` / `warning-subtle` | `#edf7ef` / `#fdecec` / `#fdf1e3` | `#1f3324` / `#3a1f1f` / `#3a2a14` | badge and banner fills |
 | `success-solid` / `danger-solid` / `warning-solid` | `#1a7f37` / `#c62828` / `#f2c230` | same | result bars, markers, banner |
 | `on-success` / `on-danger` / `on-warning` | `#ffffff` / `#ffffff` / `#191918` | same | 5.08 / 5.62 / 10.5 |
-| `tile-1`…`tile-8` | red `#c4302b`, blue `#0062c4`, gold `#f2c230`, green `#18803a`, purple `#7a3fc2`, orange `#b54a00`, pink `#c0287f`, teal `#1d7d79` | same | answer tiles (stage only) |
+| `tile-1`…`tile-8` | red `#c4302b`, blue `#0062c4`, gold `#f2c230`, green `#18803a`, purple `#7a3fc2`, orange `#b54a00`, pink `#c0287f`, teal `#1d7d79` | same | answer tiles (Host and Player, R6). Mapping A→`tile-2` blue, B→`tile-4` green, C→`tile-6` orange, D→`tile-1` red, E→`tile-5`, F→`tile-7`, G→`tile-8`, H→`tile-3` gold |
 | `on-tile-1`…`on-tile-8` | `#ffffff`, except `on-tile-3` (gold) = `#191918` | same | all ≥4.9:1 |
 | `tile-edge` | `255 255 255` used at /30 | same | 2px top edge on tiles |
 | `qr-plate` | `#ffffff` | `#ffffff` | white plate behind the QR code in both themes (scannability) |
 
-**Stage overrides** (`[data-surface="stage"]` and `[data-theme="dark"] [data-surface="stage"]`).
+**Stage overrides — removed in R5** (historical; these blocks no longer exist in `tokens.css`) (`[data-surface="stage"]` and `[data-theme="dark"] [data-surface="stage"]`).
 Both scopes declare every row below. Everything not listed inherits, per the rule in §2.
 
 | Token | Stage, light theme | Stage, dark theme | Contrast (stage-light / stage-dark) |
@@ -400,10 +415,11 @@ lighten the stage `*-fg` / `fg-muted` / `link` token or darken the stage `*-subt
 `primary-subtle` token involved. Never change a paper value to fix a stage pair, and re-run the
 script after the fix.
 
-**Expected `check_contrast.mjs` result with this table:** 180 pairs (45 per set × 4 sets), 0
+**Expected `check_contrast.mjs` result since R5:** 90 pairs (45 per set × 2 sets: light, dark), 0
+failures; the lowest text pair is `on-primary`/`primary` 4.57. *(Before R5:* 180 pairs (45 per set × 4 sets), 0
 failures. The lowest text pair is `on-primary`/`primary` 4.57 (both paper themes); stage-light
 lowest is 4.71 (`fg-muted`/`primary-subtle`), stage-dark lowest 4.93 (`on-tile-8`/`tile-8`). The
-lowest non-text pair is light `border-strong`/`canvas` 3.14.
+lowest non-text pair is light `border-strong`/`canvas` 3.14.*)*
 
 **Disabled tiles** (`saturate-50 brightness-75`, computed with the CSS filter matrices): label/tile
 ratios become tile-1 5.62, tile-2 5.46, tile-3 6.02, tile-4 4.56, tile-5 5.51, tile-6 5.02,
@@ -659,6 +675,27 @@ select/checkboxes, HomePage selects) is replaced with the primitive. Checkboxes 
   Sign Out at `HomePage.tsx:193`, GamesPage header `:149`, RosterPage header `:301`) then sit below
   the fixed toggle at every viewport width, not only on wide screens where the centred container
   happens to clear it.
+- **HomePage layout: reverted (R10).** R2's two-column/sticky layout was tried and rejected
+  after manual testing. `HomePage.tsx` is back to the single-column T9 version described above
+  (nav row, "My Sessions" card when there are sessions, "Create Game Room" card with Sign Out in
+  its header), the structure committed in `622c912`.
+- **Host Home and Roster centring (R16).** Both pages centre one content container in the
+  viewport; text inside cards and forms keeps its natural (left) alignment.
+  - `HomePage`: the root keeps `min-h-screen flex flex-col items-center justify-center p-4 pt-16`;
+    its children (nav row and both cards) sit in one wrapper `w-full max-w-2xl flex flex-col
+    gap-4` (672px; was each child `w-full max-w-lg`, 512px), so the nav and cards share one centred
+    column with aligned edges. Below 672px it is full width minus `p-4`, as before.
+  - `RosterPage`: the root `p-6 pt-16 max-w-5xl` gains `mx-auto w-full`, so the 1024px column is
+    centred instead of anchored to the left edge. Below 1024px nothing changes.
+  - `GamesPage` (Host "Manage Games"): same fix, root `p-6 pt-16 max-w-4xl` gains `mx-auto w-full`
+    (896px column, centred). The R1 "Back to Home" link stays at the column's left edge. Admin's
+    `GamesPage` is unchanged (it sits inside the Admin sidebar layout).
+- **GamesPage "Back to Home" (R1).** Host `GamesPage` (not Admin's, which has a sidebar) gets a
+  react-router `<Link to="/home">` above the header, styled
+  `buttonClasses({ variant: 'ghost', size: 'sm' })` with an `ArrowLeft` icon and the text "Back to
+  Home". It is a link, not a button, because it navigates (§5 rule for button-styled links). It is
+  keyboard reachable and uses the global focus outline, with the same destination and wording as
+  `RosterPage`'s existing "Back to Home".
 
 **Theme toggle placement and routing (Host):**
 - **Paper routes:** Host `App.tsx` defines a small component, `PaperThemeToggle`, rendered as a
@@ -675,7 +712,31 @@ select/checkboxes, HomePage selects) is replaced with the primitive. Checkboxes 
 - **Stage routes, error branch:** that branch has no corner panel, so `GameLayout` renders
   `<div className="fixed top-4 right-4 z-40"><ThemeToggle /></div>` itself.
 
-**Stage routes** (`/game/:code/*`):
+**Game routes** (`/game/:code/*`; called "stage routes" below, historically). **R5:** both
+`GameLayout` branches keep their single wrapper `<div className="min-h-screen">`, **without**
+`data-surface`, so these routes use the same paper tokens as every other route. The sizing rules
+below still apply.
+- **Corner panel position (R8).** On the question phase the answer grid fills the bottom of the
+  screen, so the panel moves to the top-right: `GameLayout` picks one of two literal class strings,
+  `'fixed top-4 right-4'` when `phase === 'question'`, else `'fixed bottom-4 right-4'`. Contents
+  are unchanged (QR, room code, `ThemeToggle`).
+- **Corner panel is responsive (R14), breakpoint `lg` (1024px).** `lg` is the breakpoint the
+  question screen already uses to reserve its `lg:px-44` (176px) side gutter for this panel, so
+  the full card appears exactly where that gutter exists. Pure CSS; no viewport or fullscreen
+  detection in JS, no logic change.
+  - **`lg` and up (projector):** the full card as before: `flex-col`, `p-3`, QR on its
+    `bg-qr-plate` plate, "Room Code" label, code `text-heading-3`, `ThemeToggle`. About 150px wide
+    including the `right-4` inset, so it stays inside the 176px gutter and never overlaps the
+    question or the Lock / Show Results controls.
+  - **Below `lg`:** a compact one-row pill: `flex-row items-center gap-2 px-3 py-1.5`, the QR
+    wrapper `hidden lg:block`, label "Room" (`text-eyebrow uppercase text-fg-muted`, the one
+    allowed small label), code `text-xl font-mono font-black tracking-widest` (20px, the stage
+    minimum), then the `ThemeToggle` (it lives in this panel and must stay reachable).
+  - The panel's classes are complete literal strings with `lg:` variants; the position string
+    from R8 is unchanged.
+  - Because the question screen has no side gutter below `lg`, both its layouts get extra top
+    padding below `lg` (`pt-20 lg:pt-6` for the answer-grid info region, `pt-20 lg:pt-8` for the
+    single-column layout) so the pill never sits on the meta line.
 - **Stage wrapper, every render branch.** **Confirmed** current shape: Host `GameLayout` has two
   returns. The error branch (`GameLayout.tsx:214`) returns a `div`. The normal branch (`:228`)
   returns `<GameContext.Provider>` wrapping `<Outlet />` and the fixed corner panel, with **no DOM
@@ -720,6 +781,39 @@ select/checkboxes, HomePage selects) is replaced with the primitive. Checkboxes 
       the stage canvas (§4), which passes WCAG 1.4.11's 3:1. The knob's travel distance must be
       reduced by the 2px border on each side so it still sits inside the track.
 - **Question page:**
+  - **Layout (R8, R13, R18).** Every question type uses one full-viewport layout,
+    `h-screen flex flex-col`: an **info region** on top and, for the types with
+    `config.options` (`multiple_choice`, `true_false`, `multi_select`), an **answer region** below.
+    Other types (`fill_in_the_blank`, `numeric_estimate`, `click_region`) have no answer region,
+    so their info region takes the whole height (R18; they were a single centred column).
+    - **Info region** (`flex-1 min-h-0 flex flex-col items-center gap-3 px-8 pt-20 pb-4 lg:px-44
+      lg:pt-6`; `lg:px-44` is the corner-panel gutter, `pt-20` clears the compact pill below
+      `lg`, R14). Rows, top to bottom, all `shrink-0` except the prompt area:
+      1. meta line; 2. `TimerBar`;
+      3. **prompt area** `flex-1 min-h-0 w-full max-w-7xl flex flex-col items-center gap-3
+         overflow-y-auto`: the prompt text (`shrink-0 text-center text-stage-question`, R13) and
+         the **media**;
+      4. the status block: the answered count (with "All answered!" / the "Answers locked" badge)
+         **stacked above** the Lock / Show Results buttons at every viewport width
+         (`flex flex-col items-center gap-3`; R19 reverted R18's side-by-side row).
+    - **Media (R18).** For `click_region` the media is the question's tap image
+      (`config.image`; the Host never showed it before R18, only the phones did; the target is not
+      in the question payload, so showing it reveals nothing); otherwise the optional
+      `promptImage`. It is an `<img>` with `flex-1 min-h-[20vh] w-full object-contain`, so it takes
+      all the height left in the prompt area (the box grows, `object-contain` keeps the aspect
+      ratio with no stretch or crop, and a smaller image scales up to fill it). No border (a
+      border would frame the letterbox, not the picture). It never overlaps anything: it is a flex
+      child of the prompt area, and the prompt area scrolls internally only in the extreme case of
+      a prompt so long that the image would drop below `20vh`. Media and prompt text keep the
+      existing hide-on-lock behaviour.
+    - **Answer region** (`shrink-0`, `h-[33vh]` for up to 4 options, `h-[42vh]` for 5–8; R18,
+      was 25 / 38 vh): `grid grid-cols-2 auto-rows-fr gap-4 px-6 pt-4 pb-6 border-t border-border`
+      (R13 hairline). Tiles are `div`s that stretch to fill their cells. Tile:
+      `cn(ANSWER_TILE_BASE, answerTileColor(i))` plus `flex items-center gap-6 px-8 py-3 min-h-0
+      overflow-hidden`; letter `text-display-2 font-black` (`text-heading-1` for 5–8 options);
+      option text `line-clamp-2` at `text-heading-1` (`text-heading-2` for 5–8); image options
+      `max-h-[12vh]` on a `bg-qr-plate` plate. True/False tiles `TRUE_TILE` / `FALSE_TILE`, ✓
+      "True" / ✗ "False" at `text-display-1`. At 1920×1080 a 2×2 tile is about 150px tall.
   - Prompt uses `text-stage-question text-fg`.
   - Meta line goes `text-sm` → `text-xl text-fg-muted`; separator dots `text-fg-muted`, not slate-600.
   - Answered count `text-heading-2`.
@@ -785,6 +879,11 @@ select/checkboxes, HomePage selects) is replaced with the primitive. Checkboxes 
   - `AnswerBar` (**Confirmed** `GameOverPage.tsx:65–87`): its count already sits in its own column
     outside the fill, so only colours change: track `bg-surface-sunken`, count `text-xl text-fg`
     (`text-success-fg` for the correct row, as today's green), fill as passed by the caller.
+  - **No duplicated label (R17).** `AnswerBar`'s `label` prop is optional. Rows that already have a
+    header line above the bar (multiple-choice / multi-select "A. <option>", click_region tier
+    "Full credit" / "Partial" / "Miss") pass no label, so the letter or tier is shown once and the
+    bar starts at the header's left edge. True/False bars have no header line and keep their
+    `T` / `F` label.
   - T/F bars: true-correct `bg-success-solid`, wrong `bg-border-strong` (not red-700, and not
     `surface-sunken`, for the same track-visibility reason as above), with the ✓ label kept.
   - **click_region tiers (Confirmed: GameOver draws no dots).** `GameOverPage.tsx:232–262` sums
@@ -812,13 +911,21 @@ select/checkboxes, HomePage selects) is replaced with the primitive. Checkboxes 
   `buttonClasses` (§5).
 - Errors in a `danger-subtle` block.
 
-**Stage routes: stage wrapper in every render branch.** **Confirmed** current shape: Player
+**Game routes are paper, not stage (R4).** Player no longer uses `data-surface="stage"`: the
+wrapper `div` described below stays (it still holds the banner, `<Outlet />` and the toggle), but
+**without** the `data-surface` attribute, so every Player screen uses the same paper tokens as Host
+and Admin in both themes. Where the text below says "stage" for Player, read "the `GameLayout`
+wrapper". The toggle placement is unchanged (one toggle per route), although the original reason
+for it (stage tokens) no longer applies.
+
+**Game routes: one wrapper in every render branch.** **Confirmed** current shape: Player
 `GameLayout` has two render returns. The error branch (`GameLayout.tsx:181`, shown when
 `error && phase !== 'gameover'`) returns a `div`. The normal branch (`:193`) returns
 `<GameContext.Provider>` wrapping the host-disconnected banner and `<Outlet />`, with no DOM
 wrapper. The missing/expired-token and missing-code redirects (`:65–75`) run inside a `useEffect`
 and are not separate render branches.
-- Both returns render everything inside one `<div data-surface="stage" className="min-h-screen">`.
+- Both returns render everything inside one `<div className="min-h-screen">` (R4: no
+  `data-surface` attribute).
   In the normal branch, the div sits inside the Provider, around the banner and `<Outlet />`.
 - Same rule as Host: no render path may return markup outside that wrapper.
 - Error branch: message `text-title text-danger-fg`. The raw `Back to Join` button becomes
@@ -842,7 +949,7 @@ on stage must therefore be a DOM descendant of the `data-surface="stage"` div.
   both render branches** (normal and error). It is the wrapper's last child, so it sits above the
   page content.
 - Result: exactly one toggle on every Player route, always drawn with the tokens of the surface
-  behind it (gold focus outline and light icon on stage).
+  behind it (since R4 that is paper on every Player route).
 
 **Top spacing:**
 - Every page root (paper pages and every `game/` child page) gets `pt-16` minimum so content never
@@ -852,71 +959,78 @@ on stage must therefore be a DOM descendant of the `data-surface="stage"` div.
   while shown, which is accepted.
 
 **All question screens:**
-- Content in `mx-auto w-full max-w-md px-4`.
-- Question label `text-eyebrow uppercase text-fg-muted`; prompt `text-title text-fg`.
-- Prompt image `rounded-lg border border-border max-h-56`.
+- Content in `mx-auto w-full max-w-md px-4`. Exception (R11): the multiple-choice screen is a
+  full-viewport layout, `mx-auto w-full max-w-2xl min-h-dvh px-4 pt-16 pb-4 flex flex-col gap-3`
+  (see "Player MC" below).
+- Question label `text-eyebrow uppercase text-fg-muted` ("Question N of M"), kept.
+- **No visible question (R15).** The Player question screen no longer shows the prompt text or the
+  prompt image, in any question type; players read the question on the Host screen, which shows
+  both (§7). The prompt text stays in the DOM as a screen-reader-only heading,
+  `<h1 className="sr-only">{prompt}</h1>`, so screen-reader users still hear the question. *(Was:
+  prompt `text-title text-fg` and prompt image `rounded-lg border border-border max-h-56`, added
+  in T8.)* The click_region tap canvas is the answer surface, not the prompt image, and stays.
 
-**Answer tiles (MC, T/F):**
-- Shared tile classes (one literal constant, `TILE_BASE`):
-  `rounded-2xl border-t-2 border-tile-edge/30 shadow-1 min-h-16 font-semibold text-lg`, plus
-  `touch-action: manipulation` (from the global rule, §8 Global).
-- **Fixed tile mappings (Decided; H1).** **Confirmed** today: `QuestionPage.tsx:32` has a literal
-  `OPTION_COLORS` array of palette strings, indexed `OPTION_COLORS[i % OPTION_COLORS.length]`
-  (`:198`). Replace it with these two module-level constants in `QuestionPage.tsx`, written exactly
-  like this (every class spelled out in full, so Tailwind finds all 16):
-
-  ```ts
-  const TILE_CLASSES = [
-    'bg-tile-1 text-on-tile-1',
-    'bg-tile-2 text-on-tile-2',
-    'bg-tile-3 text-on-tile-3',
-    'bg-tile-4 text-on-tile-4',
-    'bg-tile-5 text-on-tile-5',
-    'bg-tile-6 text-on-tile-6',
-    'bg-tile-7 text-on-tile-7',
-    'bg-tile-8 text-on-tile-8',
-  ] as const;
-  const TILE_GLYPHS = ['▲', '◆', '●', '■'] as const;
-  ```
-
-  - MC option `i`: `cn(TILE_BASE, TILE_CLASSES[i % 8], disabledClasses)` and glyph
-    `TILE_GLYPHS[i % 4]`, shown before the letter. Index into the arrays only; never compute the
-    class text.
-
-    | i % 8 | Tile classes | i % 4 | Glyph |
-    |---|---|---|---|
-    | 0 | `bg-tile-1 text-on-tile-1` (red) | 0 | ▲ |
-    | 1 | `bg-tile-2 text-on-tile-2` (blue) | 1 | ◆ |
-    | 2 | `bg-tile-3 text-on-tile-3` (gold) | 2 | ● |
-    | 3 | `bg-tile-4 text-on-tile-4` (green) | 3 | ■ |
-    | 4 | `bg-tile-5 text-on-tile-5` (purple) | 0 | ▲ |
-    | 5 | `bg-tile-6 text-on-tile-6` (orange) | 1 | ◆ |
-    | 6 | `bg-tile-7 text-on-tile-7` (pink) | 2 | ● |
-    | 7 | `bg-tile-8 text-on-tile-8` (teal) | 3 | ■ |
-
-    Options 0–3 (the common case) therefore get four different colours *and* four different
-    shapes. From option 4 on, shapes repeat but colours don't, and the letter is always unique.
-- T/F uses literal strings too, not the array: True `cn(TILE_BASE, 'bg-tile-4 text-on-tile-4 min-h-24 text-heading-2', disabledClasses)`
-  with ✓ "True"; False `cn(TILE_BASE, 'bg-tile-1 text-on-tile-1 min-h-24 text-heading-2', disabledClasses)`
-  with ✗ "False". `text-heading-2` overrides `TILE_BASE`'s `text-lg` through `cn` (§3a).
-- `disabledClasses` is the literal `'saturate-50 brightness-75 cursor-not-allowed'` when submitted
-  or locked, else `''` (see below).
+**Answer tiles (MC, T/F, multi-select) — coloured again since R6, letters only since R7.**
+(R4's neutral tiles are superseded; earlier text is in git history.)
+- **Shared mapping file**, byte-identical in Host and Player:
+  `src/components/ui/answerTiles.ts` (a `.ts` class-helper file like `segmented.ts`, scanned by
+  each app's Tailwind `content` glob). It exports:
+  - `ANSWER_TILE_COLORS`: the 8 literal strings `'bg-tile-2 text-on-tile-2'` (A blue),
+    `'bg-tile-4 text-on-tile-4'` (B green), `'bg-tile-6 text-on-tile-6'` (C orange),
+    `'bg-tile-1 text-on-tile-1'` (D red), `'bg-tile-5 text-on-tile-5'`, `'bg-tile-7 text-on-tile-7'`,
+    `'bg-tile-8 text-on-tile-8'`, `'bg-tile-3 text-on-tile-3'`, in that order;
+  - `answerTileColor(i)` = `ANSWER_TILE_COLORS[i % 8]` and `answerLetter(i)` = A, B, C, …;
+  - `ANSWER_TILE_BASE` = `'rounded-xl border-t-2 border-tile-edge/30 shadow-1 font-semibold min-w-0 break-words'`;
+  - `TRUE_TILE` = `'bg-tile-4 text-on-tile-4'` (green), `FALSE_TILE` = `'bg-tile-1 text-on-tile-1'` (red).
+  `diff host/src/components/ui/answerTiles.ts player/src/components/ui/answerTiles.ts` must be empty.
+- Every `on-tile-N`/`tile-N` pair is ≥4.9:1 (§4, checked by `check:contrast` in both themes; the
+  tile colours are the same in both). The letter on each tile is the identity cue besides colour.
+- **Player MC — letters only, full viewport (R11).** The Player shows **only the letter** on each
+  tile; the answer text and images are on the Host screen (R8). Layout, top to bottom inside the
+  full-viewport container: question label + `TimerBar` (no visible prompt since R15), then the answer grid `grid grid-cols-2 auto-rows-fr gap-3 flex-1 min-h-[45dvh]`,
+  which takes all remaining height (four options = a large 2×2; 2–3 options one row/partial row;
+  5–8 options more rows, always 2 columns). Then the submitted/locked status line.
+  - Tile: `cn(ANSWER_TILE_BASE, 'flex items-center justify-center', answerTileColor(i), state)`
+    where `state` is `TILE_ENABLED` = `'hover:brightness-110 motion-safe:active:scale-95'` or
+    `TILE_DISABLED` = `'saturate-50 brightness-75 cursor-not-allowed'` (dimmed ratios in §4,
+    WCAG-exempt).
+  - Letter: a `<span aria-hidden="true">` with `font-black leading-none
+    text-[clamp(4rem,22vw,8rem)]` (`answerLetter(i)`); it carries no colour class, so it inherits
+    `on-tile-N` from the tile and `cn` never has to merge an arbitrary font size against a colour.
+    No shape glyph (R7).
+  - **Accessible name:** each tile button gets `aria-label` = `` `${letter}: ${text}` `` where
+    `text` is the option's text, or "image option" for an image option, so screen-reader users
+    still get the answer even though it is not shown.
+  - Logic unchanged: `submit({ selectedIndex: i })`.
+  - R3's `MC_GRID_COMPACT` / `MC_GRID` / short-text heuristic are removed: with letters only,
+    tiles can never be too cramped for 2 columns.
+- **Multi-select is letter-only too (R12):** see "Player multi-select" below.
+- **Player T/F:** True `cn(ANSWER_TILE_BASE, TRUE_TILE, 'min-h-24 text-heading-2 …', state)` with
+  ✓ "True"; False with `FALSE_TILE` and ✗ "False" (✓/✗ are not shape glyphs; they stay, `aria-hidden`).
+- **Player multi-select (R12: letters only, full viewport).** Same container, prompt and grid as
+  Player MC, plus the "Select all that apply" line above the grid and the Submit button below it;
+  the grid is `grid grid-cols-2 auto-rows-fr gap-3 flex-1 min-h-[40dvh]` (40, not 45, to leave
+  room for Submit). Each tile is `relative`, shows only the large letter (same span classes as
+  MC), and has the same `aria-label` (`` `${letter}: ${text}` ``) plus `aria-pressed`. Tiles use
+  `answerTileColor(i)`. Selected: a ✓ badge in the corner (`absolute top-2 right-2 flex h-9 w-9
+  items-center justify-center rounded-full bg-fg text-canvas text-xl font-black`,
+  `aria-hidden`; fg/canvas ≥13:1), so the letter stays visible, and a selection ring `ring-4 ring-fg`, drawn outside the tile against the canvas (fg on canvas
+  ≥13:1, so selection is visible next to every tile colour in both themes; `ring-offset-*` is
+  banned by the `focus-ring` guard rule). After submit/lock,
+  unselected tiles take `TILE_DISABLED`; selected tiles keep full colour and the ring.
+- After submit or lock: tiles keep `disabled` and `aria-disabled`.
 - **Glyph encoding (applies to every glyph T9 adds: ▲ ◆ ● ■ ✓ ✗ ○ and the like, in all apps):**
   write them as literal UTF-8 characters in the source, or as JS `\u` escapes inside a JS string
   (`{'▲'}`). Never use numeric HTML entities (`&#9650;`, `&#10003;`): `#9650` matches the
   `hex` guard rule (§9). Mark glyphs `aria-hidden="true"` where the text next to them already says
   the same thing (the letter, "True", "Correct").
-- After submit or lock: tiles get `aria-disabled` and `saturate-50 brightness-75 cursor-not-allowed`
-  (via the `filter` utilities, so the label/tile pair dims together). Dimmed ratios are 4.41–6.02,
-  computed in §4. **Decided:** accepted as a WCAG-exempt disabled state, with no further check.
 - Image options inside tiles: `rounded-sm bg-qr-plate/90 p-1` behind the image, so transparent
-  PNGs read on any tile.
+  PNGs read on the dark-theme surface too.
 
-**Multi-select** (not tile-coloured, as today):
-- Unselected `bg-surface border border-border-strong text-fg`.
-- Selected `bg-primary text-on-primary` (the white pill on stage) with ✓, plus `aria-pressed`.
+**Multi-select:** tile-coloured since R6; see "Player multi-select" in the answer-tiles section
+above. (The original neutral/`bg-primary` treatment is superseded.)
 
-**Submit buttons:** Player primary Button `w-full h-14 text-heading-3` (white pill on stage).
+**Submit buttons:** Player primary Button `w-full h-14 text-heading-3` (paper `primary` blue since R4).
 
 **Fill-in and numeric inputs:** Player Input (themed `surface`, no longer light-on-dark white);
 unit label `text-title text-fg-secondary`.
@@ -1017,7 +1131,7 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
 
   So a token the stage forgets to override is still checked, using the inherited paper value. That
   is exactly the case C1 found.
-- Computes WCAG 2.1 ratios for this pair list, in every set (45 pairs per set, 180 total):
+- Computes WCAG 2.1 ratios for this pair list, in every set (45 pairs per set; 90 total since R5 removed the two stage sets, 180 before):
   - **text, ≥4.5:1:**
     - `fg`, `fg-secondary`, `fg-muted`, `link`, each against `canvas`, `surface`,
       `surface-sunken`, `primary-subtle` (16);
@@ -1030,7 +1144,7 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
     and `surface` (4).
 - Prints a Markdown table (set, pair, foreground hex, background hex, ratio to 2 decimals,
   threshold, PASS/FAIL), then exits non-zero on any failure.
-- The expected result for the §4 values is in §4 (180 pairs, 0 failures). Commit the output as
+- The expected result for the §4 values is in §4 (90 pairs since R5, 0 failures). Commit the output as
   `docs/ui/contrast-report.md`.
 
 **Shot list:** manual capture by the user. PNG, browser at 100% zoom.
@@ -1105,7 +1219,7 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
       `frontend/<app>/{tailwind,vite}.config.{js,d.ts}`, `frontend/<app>/tsconfig.node.tsbuildinfo`,
       `frontend/shared/theme/*.{js,d.ts}`.
 - [ ] `npm run check:ui` and `npm run check:contrast` exit 0 when run from the stock macOS shell (and
-      from Linux/CI). The contrast report shows 180 pairs, 0 failures, and is committed as
+      from Linux/CI). The contrast report shows 90 pairs (R5), 0 failures, and is committed as
       `docs/ui/contrast-report.md`.
 - [ ] `diff` host vs admin for `button.tsx`, `card.tsx`, `input.tsx`, `select.tsx`, `textarea.tsx`,
       `badge.tsx`, `segmented.ts`, `ThemeToggle.tsx` and `src/lib/utils.ts` is empty.
@@ -1126,9 +1240,31 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
       git grep -nE '(bg|text|border|ring|outline|fill|stroke|accent|decoration|shadow|from|via|to)-[a-z0-9-]*\$\{' -- 'frontend/*/src'
       git grep -nE "['\"](bg|text|border|ring|outline)-[a-z0-9-]*['\"] *\+" -- 'frontend/*/src'
       ```
-- [ ] Answer tiles: a Player MC question with 8 options shows 8 different tile colours (DevTools:
-      no tile has a `transparent` computed `background-color`), glyphs ▲ ◆ ● ■ ▲ ◆ ● ■ in order, and
-      every label readable; True is green with ✓, False is red with ✗.
+- [ ] Answer tiles (R3, R6, R7): a 4-option MC shows A blue, B green, C orange, D red on **both**
+      the Host question screen and the Player phone, with letters only; the Player shows no
+      question text or prompt image in any question type (R15) (no ▲◆●■); an 8-option MC
+      continues E purple, F pink, G teal, H gold. Every label readable in both themes. True is
+      green with ✓, False red with ✗, on both apps. Player MC (R11) at 390×844: only the letters
+      A–D, no text or images; a large 2×2 grid filling the space below the prompt; letters roughly
+      a quarter of the tile width; VoiceOver/TalkBack reads "A: <answer text>". Multi-select (R12)
+      is letter-only too: tapping toggles the ring and corner ✓, the letter stays visible, Submit
+      sits below the grid. After submit/lock,
+      Player tiles dim; selected multi-select tiles keep colour,
+      ✓ and the ring. `diff host/src/components/ui/answerTiles.ts player/src/components/ui/answerTiles.ts`
+      prints nothing.
+- [ ] Host question layout (R8, R13, R18) at 1920×1080, both themes: answers are a full-width 2×2
+      grid in roughly the bottom third, tiles filling their cells, separated by a hairline; question, image, timer, count and
+      buttons fit above it with no page scroll. Repeat with a ~250-character question plus a tall
+      prompt image, and with a 6-option question: the image shrinks, nothing overlaps the answer
+      grid, and the question text is at least 28px. Image questions (R18): the prompt image fills
+      the space between the timer and the count/buttons row without distortion; a click_region
+      question shows its tap image large on the projector (≈700px tall at 1080p, no answer
+      grid) and nothing overlaps the timer, text, corner card or controls; the corner QR panel is top-right on the question screen (bottom-right on the
+      others) and overlaps nothing; answer text is readable from the back of the room.
+- [ ] Corner panel (R14): at ≥1024px wide the full card (QR + room code + toggle) shows and
+      overlaps nothing on every Host game screen; resize below 1024px and it becomes a one-row
+      "Room CODE" pill with the toggle, no QR, still not covering the question header or buttons;
+      the switch happens on resize with no reload and the game keeps running.
 - [ ] Button-styled links: in the accessibility tree, Host `LoginPage` and Player `NamePage` "Sign in
       with UW NetID" are role **link**, look like the primary `lg` Button, and navigate as before
       (Player still saves `joinRoomCode`). While Host `LoginPage` is `loading`, its link is greyed
@@ -1180,18 +1316,21 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
       and 1920×1080. On `/game/:code/*` it appears only inside the bottom-right panel. On the
       `GameLayout` error screen (open `/game/ZZZZZZ/lobby` for a room that doesn't exist) it is at the
       top right, and the screen uses stage colours.
-- [ ] Player `GameLayout` error screen uses stage colours, and the toggle is visible.
-- [ ] Player toggle placement: exactly one toggle on every route. On `/game/:code/*`, in **light**
-      theme, DevTools shows the toggle as a descendant of the `data-surface="stage"` div, its icon is
-      light on indigo, and its keyboard focus outline is gold.
+- [ ] Player `GameLayout` error screen uses paper colours (R4), and the toggle is visible.
+- [ ] Player toggle placement: exactly one toggle on every route. On `/game/:code/*` no element has
+      `data-surface="stage"` (R4); every Player screen matches Host/Admin paper in both themes.
+- [ ] Host `/games` (R1): "Back to Home" is reachable by Tab, shows the focus outline, and Enter
+      opens `/home`. Host `/home` (R10, R16): single column (no two-column grid, no sticky card),
+      one centred `max-w-2xl` column with nav and cards edge-aligned; the Roster nav button still
+      works. Host roster and Manage Games (R16): the content column is centred on wide screens.
 - [ ] Host stage typography: in DevTools, no element on a stage route has a computed `font-size`
       below 20px except the corner panel's "Room Code" label.
-- [ ] Stage status surfaces readable in both themes: Player click_region image-load error box (point
-      the question at a broken image), Host question "Locked" badge, Player result "Incorrect" /
-      "Close!" text.
+- [ ] Status surfaces readable in both themes: Player click_region image-load error box (point
+      the question at a broken image; paper since R4), Host question "Locked" badge (stage), Player
+      result "Incorrect" / "Close!" text (paper since R4).
 - [ ] Player at 390px: no horizontal scroll, every tap target ≥48px, pinch-zoom works.
-- [ ] Host at 1920×1080 on a projector or TV from ~8 m, both themes: question, room code, counts and
-      legend readable; dark paper and dark stage visibly distinct.
+- [ ] Host at 1920×1080 on a projector or TV from ~8 m, both themes: question, room code, counts,
+      answer tiles and legend readable. No route in any app has `data-surface` (R5).
 - [ ] Every T7/T8 surface listed in §6–§8 inspected in both themes.
 - [ ] `\u` escape lines: `git diff` shows only class-attribute changes on those lines.
 - [ ] Shot list complete in `docs/ui/` with `README.md` index.
@@ -1218,7 +1357,7 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
 - **Blocked storage forgets the choice on reload.** With `localStorage` unavailable, a manual
   toggle lasts only for that page (`chosenThisPage`). After reload the OS preference applies again.
   Accepted: there is nowhere else to persist it without cookies.
-- **Three toggle render sites per stage app.** Host and Player each render the toggle from
+- **Three toggle render sites per app with a `GameLayout`.** Host and Player each render the toggle from
   `App.tsx` (paper) and from both `GameLayout` branches (stage). A future route or `GameLayout`
   branch that forgets one shows zero toggles, or two. The `useMatch` pattern and the "every render
   branch" rule in §7/§8 are the mitigation, and the Verification placement checks catch it.
@@ -1226,8 +1365,20 @@ globbing, no `grep`, so it behaves the same on macOS bash 3.2, Linux and CI).
   `aria-pressed`/`aria-current`. Each caller must, per §5. The keyboard/accessibility-tree pass in
   Verification is the only check.
 - **Pinch-zoom enabled:** a stray pinch can zoom mid-question. This is the accessible trade-off.
-- **Tiles vs stage are only ~2:1** apart. Identity rests on the raised edge, glyph and letter, not
-  on the tile/background contrast; check this visually.
+- **Tile boundaries in dark mode are ~3:1** (R6). A–D fills against the dark canvas measure
+  A blue 2.97, B green 3.51, C orange 3.30, D red 3.19, and ≥4.61 against the light canvas. The tile's own label (≥4.9:1) identifies the control, so WCAG 1.4.11 is met by the text;
+  the fill edge is supplementary. Gold (H, 8th option only) is 1.54 against the light canvas;
+  accepted for the same reason.
+- **Results colours differ from answer colours.** Host results bars keep the semantic
+  correct/incorrect fills (§7), not the A–D tile colours. Intentional (results show correctness),
+  but a host may expect "the blue bar" for A; the letters are shown on every bar.
+- **Player MC depends on seeing the Host screen** (R11). Letters only means a player who cannot
+  see the projector (remote, seated badly, low vision without a screen reader) cannot tell the
+  answers apart; screen-reader users get the text through `aria-label`. Accepted by the user: the
+  Host screen is the source of the answer text, as in classroom game shows.
+- **Corner panel moves between phases** (R8): top-right on the question screen, bottom-right
+  elsewhere. A host who looks for the QR code in one place sees it jump; accepted so the answer
+  grid can span the full width.
 - **Tailwind `borderRadius` replacement** changes the meaning of `rounded-lg` / `rounded-xl` in any
   file the implementer forgets to revisit. Every file is in scope anyway; the screenshot pass
   catches stragglers.
@@ -1301,3 +1452,86 @@ in the apps, the word cloud's class-based sizing, and GameOver's tier bars. Scop
 | Minor: `theme.ts` init | Without the bootstrap, `getTheme()` could report a theme that wasn't painted. | On module initialization, `applyTheme(resolveTheme())` if `data-theme` is missing or invalid, with no storage write (§2). Verification with the bootstrap removed. |
 | Minor: guard false positive | `dark-variant` matches unquoted `dark:` object keys and type members in scanned TS. | Documented avoidance: string comparisons, `isDark` naming, quoted keys; no exemption (§9). Added to the guard self-test (Verification). |
 | Minor: lobby switch | The off track was about 1.2:1 against the stage canvas. | `border-2 border-border-strong` in both states (4.12 / 4.80 vs stage canvas), knob travel adjusted (§7). Verification item. |
+
+## Revision log (manual testing, R1–R4)
+
+Manual browser testing of the implementation (2026-10-04) produced four refinements, decided by
+the user. R4 supersedes the original Player stage and tile decisions; Host stage is unchanged.
+
+| Finding | Problem | Resolution (section) |
+|---|---|---|
+| R1 | Host `/games` had no visible way back to `/home` except the browser Back button. | Button-styled `Link` "Back to Home" (`buttonClasses` ghost/sm), same wording as `RosterPage` (§7). |
+| R2 | Host `/home` was one narrow column; the create-room controls sat below the session list, far down the page. | Two-column layout from `lg`: "Start a game" first (sticky), "My Sessions" second, nav and Sign Out in a header row; single column below `lg` with the start workflow first (§7). |
+| R3 | Player MC options were a vertical list that wasted width. | Responsive `auto-rows-fr` grid: 2×2 for short text options at any width, otherwise one column on phones and two from `sm`; MC container widens to `sm:max-w-2xl` (§8). |
+| R4 | Player's saturated tiles and indigo stage felt like a different product from Host/Admin. | Player game routes are paper (no `data-surface`); MC/T-F tiles are neutral surfaces with glyph + letter; disabled tiles use `surface-sunken`/`fg-muted` instead of a filter; selected multi-select options stay `primary` after submit. `tile-*` tokens kept but unused. Supersedes Technical Plan #3–#4, the "Gameplay on plain paper" alternative row (for Player), and the §8 tile mapping (§4, §8, Verification, risks). |
+
+## Revision log (manual testing, R5–R9)
+
+A second round of manual testing (2026-10-04). Decided by the user: one cohesive neutral theme
+across Host, Player and Admin, with the answer choices as the strong game colour.
+
+| Finding | Problem | Resolution (section) |
+|---|---|---|
+| R5 | Host gameplay still used the indigo stage, so the projector looked like a different product. | Stage removed everywhere: no `data-surface` in either `GameLayout`; both stage blocks (and the stage `@layer base` rule) deleted from `tokens.css`; `check_contrast.mjs` builds two sets (90 pairs). Host sizing rules kept. (Technical Plan #3, reading note at the top of Detailed Implementation, §4, §7, §9.) |
+| R6 | R4's neutral tiles made answers hard to tell apart at a glance. | Tiles coloured again with the existing `tile-*` tokens, fixed mapping A blue, B green, C orange, D red (then purple, pink, teal, gold), shared by Host and Player through a byte-identical `components/ui/answerTiles.ts`. Multi-select tiles coloured too, with a ✓ and ring for selection (Technical Plan #4, §4, §8). |
+| R7 | Shape glyphs (▲◆●■) added noise next to the letters. | Glyphs removed; A, B, C, … only. Presentation only: payloads still use the option index (§8). |
+| R8 | The Host question screen showed no answers, so the room had to read options off their phones. | Bottom ~25% of the screen is a full-width coloured 2×2 answer grid (≈38% for 5–8 options); info region above with a smaller image cap; corner panel top-right on the question phase (§7). |
+| R9 | Player MC needed to match the Host. | Player keeps the R3 responsive grid and uses the same coloured A/B/C/D tiles and mapping (§8). |
+
+## Revision log (manual testing, R10–R11)
+
+Third round of manual testing (2026-10-04), decided by the user.
+
+| Finding | Problem | Resolution (section) |
+|---|---|---|
+| R10 | R2's two-column, sticky Host Home layout was not liked. | Reverted: `HomePage.tsx` restored to the committed single-column T9 version (`622c912`). R1 (Games "Back to Home") is unaffected (§7, Verification). |
+| R11 | The Player MC screen felt small and left unused space; the answer text duplicates the Host. | Player MC tiles show only a very large letter (A, B, C, D) in the shared tile colours; the grid fills the remaining viewport (`min-h-dvh` container, `flex-1` grid, always 2 columns); the answer text moves to an `aria-label`. R3's compact-grid heuristic removed. Host keeps letters + text (R8). (§8, Verification, risks.) |
+
+Confirmed unchanged from R5–R9 and re-verified this round: colours A blue `tile-2`, B green `tile-4`,
+C orange `tile-6`, D red `tile-1` from the shared `answerTiles.ts`; the Host full-width 2×2 answer
+grid with letters and text in the bottom ~25%.
+
+## Revision log (manual testing, R12–R13)
+
+Fourth round of manual testing (2026-10-04), decided by the user.
+
+| Finding | Problem | Resolution (section) |
+|---|---|---|
+| R12 | Player still showed answer text in **multi-select** tiles (the example the user saw was the hardware game's multi-select question); R11 had covered only multiple-choice. | Multi-select tiles are letter-only too, in the same full-viewport 2-column grid; selection is a corner ✓ badge plus the ring, so the letter stays visible; answer text stays in `aria-label`. T/F keeps "True"/"False" (those words are the choice identity; there are no letters). (§8, Verification.) |
+| R13 | Host question text could grow into the answer grid: the info region had a fixed share of the height but nothing stopped its content from overflowing it. | `stage-question` becomes `clamp(1.75rem, min(3vw, 5.5vh), 3.5rem)`; the prompt is `max-w-7xl`; prompt text and image sit in a `flex-1 min-h-0 overflow-y-auto` area where the image shrinks first; a hairline and padding separate the answer grid. (§2 type scale, §7, Verification.) |
+
+## Revision log (manual testing, R14)
+
+| Finding | Problem | Resolution (section) |
+|---|---|---|
+| R14 | The QR / room-code card took a lot of space on smaller Host windows. | Responsive card at the `lg` breakpoint (the one the question screen already uses for its panel gutter): full card at `lg`+, compact room-code pill with the toggle below it (QR hidden via `hidden lg:block`); extra top padding on the question screen below `lg`. CSS only. (§7, Verification.) |
+
+## Revision log (manual testing, R15)
+
+| Finding | Problem | Resolution (section) |
+|---|---|---|
+| R15 | The Player screen repeated the question that the Host already shows. | Prompt text and prompt image removed from every Player question type; "Question N of M" and the timer stay; the prompt remains as an `sr-only` heading for screen readers. Logic unchanged. (§8, Verification.) |
+
+## Revision log (manual testing, R16)
+
+| Finding | Problem | Resolution (section) |
+|---|---|---|
+| R16 | Host Home, Course Roster and (follow-up) Manage Games felt left-anchored on desktop. Roster's `max-w-5xl` root had no `mx-auto`; Home was centred but only 512px wide, with the nav pills at that column's left edge. | Roster and Host Games roots get `mx-auto w-full`; Home's nav and cards share one centred `max-w-2xl` wrapper. Card and form text alignment unchanged. (§7, Verification.) |
+
+## Revision log (manual testing, R17)
+
+| Finding | Problem | Resolution (section) |
+|---|---|---|
+| R17 | Game Over question cards showed each option's letter twice ("A. DRAM main memory", then "A" beside the bar); tier rows likewise ("Full credit", then "F"). | `AnswerBar` label optional; omitted wherever a header line already names the row. T/F keeps `T`/`F`. (§7 Game over.) |
+
+## Revision log (manual testing, R18)
+
+| Finding | Problem | Resolution (section) |
+|---|---|---|
+| R18 | The Host answer grid was too short (2×2 tiles ≈100px at 1080p) and images were small; click_region questions showed no image on the projector at all (only phones rendered `config.image`). | Answer region 33 vh (42 vh for 5–8 options) with larger letters and text; count and buttons briefly shared one row (reverted in R19); the media `<img>` fills the remaining prompt area (`flex-1`, `object-contain`, `min-h-[20vh]`); click_region shows its tap image on the Host; all question types use the full-viewport layout. (§7, Verification.) |
+
+## Revision log (manual testing, R19)
+
+| Finding | Problem | Resolution (section) |
+|---|---|---|
+| R19 | The user wants the answered count and "Answers locked" status above the Lock/Unlock and Show Results buttons, never beside them. | Status block is `flex flex-col items-center gap-3` at every width; it no longer wraps into a row. The media keeps the rest of R18's space. (§7.) |

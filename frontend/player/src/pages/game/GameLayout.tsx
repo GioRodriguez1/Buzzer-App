@@ -179,11 +179,11 @@ export default function GameLayout() {
     socketRef.current?.emit('submit_answer', { question_id: questionId, answer_data: answerData, answer_time_ms: answerTimeMs });
   }
 
-  // Every render path stays inside one data-surface="stage" wrapper, with the toggle as its
-  // last child so it draws with stage tokens.
+  // Every render path stays inside one wrapper, with the toggle as its last child. Player
+  // gameplay is on paper like Host/Admin (T9 R4), so the wrapper has no data-surface.
   if (error && phase !== 'gameover') {
     return (
-      <div data-surface="stage" className="min-h-screen">
+      <div className="min-h-screen">
         <div className="min-h-screen flex items-center justify-center p-4 pt-16">
           <div className="text-center space-y-4">
             <p className="text-title text-danger-fg">{error}</p>
@@ -201,7 +201,7 @@ export default function GameLayout() {
     <GameContext.Provider
       value={{ phase, gameStatus, roomCode: code, playerCount, hostDisconnected, currentQuestion, questionLocked, lastAnswerData, answerResult, questionResults, gameOver, emitAnswer }}
     >
-      <div data-surface="stage" className="min-h-screen">
+      <div className="min-h-screen">
         {hostDisconnected && phase !== 'gameover' && (
           <div className="fixed top-0 inset-x-0 bg-warning-solid text-on-warning text-body-sm font-semibold text-center py-2 z-50">
             Host disconnected — waiting for them to reconnect…
