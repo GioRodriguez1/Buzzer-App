@@ -1,7 +1,8 @@
 # T5 — Integration Testing for T4 / T7 Host Capabilities
 
 > Spec produced by the Elephant design-discussion process (`design-discussion` → `write-spec`).
-> Not yet Goldfish-tested. Owner: Giovanny Rodriguez. Branch: `feature/t5-integration-tests`
+> Goldfish-tested 2026-10-05; revised for findings A–H (see "Goldfish revisions" at the end).
+> Owner: Giovanny Rodriguez. Branch: `feature/t5-integration-tests`
 > (synced with `main` at `cc5e14f`, which includes Leo's T5 commit `5ee2783`).
 
 ## Problem
@@ -35,9 +36,12 @@ scenarios that need `--fast`).
   other existing test, scenario or engine file.
 - **One production change**: a course/game mismatch guard in
   `backend/app/services/game_service.py::create_room` that raises `ConflictError` (HTTP 409).
-- **Context-doc updates** (per `.claude/rules/context-sync.md`): `backend/app/services/CLAUDE.md`
-  (`create_room` entry) and `backend/app/routers/CLAUDE.md` (`POST /rooms` entry) gain the new
-  409.
+- **Context-doc updates** (per `.claude/rules/context-sync.md`), all four describing the new 409:
+  - `backend/app/services/CLAUDE.md` — `create_room` entry;
+  - `backend/app/routers/CLAUDE.md` — `POST /rooms` entry;
+  - `backend/app/common/CLAUDE.md` — the `ConflictError` list of uses;
+  - `backend/app/schemas/CLAUDE.md` — "Room creation (`RoomCreateRequest`)", which describes the
+    checks `create_room` runs after schema validation.
 
 ### Requirement → test mapping
 
@@ -102,6 +106,10 @@ asserts T7 scoring parameters, not image handling.
 - **Filter the host UI's quiz dropdown by the selected course** (the real UX fix). Out of T5's
   scope because it's a frontend change. Recorded as a follow-up under "Known open risks". The
   server guard is the actual protection either way.
+- **Make game deletion clear the sessions' Redis state** (so the existing suite stops leaving
+  COMPLETED `room:*` keys behind). Rejected for T5: it changes existing deletion behavior in both
+  routers and is outside this contribution's scope. Recorded under "Known open risks" as a
+  follow-up; T5's own leak check is scoped to the new file instead (Verification step 5).
 - **Larger coverage that was considered and excluded**: see "Intentionally excluded coverage".
 
 ## Detailed Implementation
@@ -162,9 +170,22 @@ Single-course hosts are protected only by the auto-select.
 will therefore see "HTTP 409", not the message. This already affects every `ConflictError` (for
 example the room limit) and is listed under "Known open risks".
 
-**Commit:** one commit containing the guard and test 7 (with the context-doc edits), so the
-history shows the fix and its regression test together. Test 7 must fail on the code before the
-guard is added; check this once by running it before applying the guard.
+**Commits.** No commit contains a failing test. The red step is done locally and recorded, not
+committed:
+
+1. **Commit 1 — test infrastructure and tests 1–6.** The `conftest.py` additions and
+   `test_host_capabilities.py` with tests 1–6 only. All of these pass against the current,
+   unguarded backend (test 6's `create-room` case already gets 403 from the access checks). The
+   branch is green.
+2. **Red check (local, not committed).** Add test 7 to the file without the guard, and run
+   `pytest tests/integration/test_host_capabilities.py::test_multi_course_host_cannot_cross_courses`.
+   It must fail at Part 1 step 2 (gets 201, expects 409). Save the failing assertion line.
+   Test 7 cleans up the session its unguarded request creates (see test 7, step 2), so the red
+   run leaves no room behind.
+3. **Commit 2 — fix and regression test together.** Add the guard to `game_service.create_room`,
+   keep test 7, and update the four context docs. With all of these in place the whole file
+   passes. The commit message quotes the failing assertion from step 2, so the history shows the
+   fix and its regression test side by side and records that the test failed without the fix.
 
 ### `tests/integration/conftest.py` additions
 
@@ -291,8 +312,11 @@ Use the **host's** token, not the admin's: this is the T4 host path.
   - `content-type` starts with `text/csv`.
   - `content-disposition` contains `attachment`.
   - Parse with `csv.reader`. Header is **exactly** `["Player", "Q1", "Q2", "Total"]`.
-  - Exactly 2 data rows. Map them by the `Player` column; don't assume row order (export order is
-    the order scores were first seen).
+  - Exactly 2 data rows. The `Player` column holds each guest's `display_name`:
+    `export_service.build_session_csv` writes `display_name or username or netid or id`, and
+    guests always have a display name. Map the rows by `Player` against the names in
+    `completed_session["guests"]` (`T5GuestA-{uuid8}`, `T5GuestB-{uuid8}`); don't assume row order
+    (export order is the order scores were first seen).
   - Compare scores **as floats**. `SessionScore.points_awarded` is a Float column, so cells look
     like `1000.0`.
   - Guest A: `Q1 = 1000`, `Q2 = 1000`, `Total = 2000`.
@@ -312,7 +336,11 @@ Use the **host's** token, not the admin's: this is the T4 host path.
 
 #### Test 2 — `test_session_downloads_denied` (parametrized)
 
-**Parametrize** over endpoint ∈ {`export`, `report`} × caller ∈:
+**Parametrize** over endpoint ∈ {`export`, `report`} × caller, as a **single**
+`@pytest.mark.parametrize("endpoint,caller", [...], ids=[...])` with 8 explicit cases, each id
+`f"{endpoint}-{caller}"` (for example `test_session_downloads_denied[export-no-token]`,
+`[report-same-course-cohost]`). A single explicit list keeps the ids readable and deterministic.
+The callers are:
 - `no-token`: no `Authorization` header → **401**.
 - `guest-player`: guest A's token, a player in this very session → **403** (`require_user`
   rejects guests).
@@ -324,9 +352,10 @@ Use the **host's** token, not the admin's: this is the T4 host path.
 **Behavior beyond the status code:**
 - For each non-404 denial, the body must not contain the CSV header (`Player,Q1`) or the HTML
   prompts. That is, no data leaks along with the error.
-- After all denials (it's enough to do this once, in the `same-course-cohost` case), re-download
-  the CSV as the host and confirm it is unchanged. Downloads are read-only, so this is a cheap
-  sanity check, not a requirement.
+- **In the two `same-course-cohost` cases only:** before the denied request, download the same
+  endpoint as the actual host (`host_token`) and keep the body. After the 403, download it as the
+  host again and assert the body is byte-for-byte identical (for `export`, the CSV; for `report`,
+  the HTML). This shows the denied co-host request did not change what the real host gets.
 
 #### Test 3 — `test_host_manages_game_end_to_end(base_url, admin_token, make_host)`
 
@@ -359,6 +388,8 @@ Setup: `course_id = create_course(...)`, `host = make_host(course_id)`,
    neither. In the `finally`, ignore 404s from the admin delete for games already deleted.
 
 #### Test 4 — `test_new_type_update_is_validated` (parametrized over `_NUM_Q`, `_CLICK_Q`)
+
+Parametrize with `ids=["numeric_estimate", "click_region"]`.
 
 Setup: a course, `host = make_host(course)`, and a game created by the host (deleted in
 `finally`). The host creates the parametrized question → 201.
@@ -414,7 +445,9 @@ Setup (inside the test, function-scoped):
 Sessions are not part of the snapshot. The `create-room` action's no-session check uses the
 outsider's own `my-sessions`, described below.
 
-**Actions** (the outsider's token; each must return **403**):
+**Actions** (the outsider's token; each must return **403**). Parametrize over the `action`
+column with `ids` equal to the action names, giving cases such as
+`test_outsider_denied_course_management[get-game]`:
 
 | action | request |
 |---|---|
@@ -422,14 +455,15 @@ outsider's own `my-sessions`, described below.
 | `import-roster` | `POST /api/game/courses/{course_id}/roster/import` with one new row |
 | `patch-roster` | `PATCH /api/game/courses/{course_id}/roster/{entry_id}` with `{"full_name": "Hacked"}` |
 | `create-game` | `POST /api/game/games` with `{title, description: "", course_id}` |
-| `get-game` | `GET /api/game/games/{game_id}` |
+| `get-game` | `GET /api/game/games/{game_id}`, then also the listing check below |
 | `create-room` | `POST /api/game/rooms` with `{"course_id": course_id, "game_id": game_id}` |
 
 - The `create-room` case also guards the guard's ordering: it must be **403**, never the new 409.
   Afterwards, the outsider's `GET /api/game/my-sessions` is `[]`.
-- **Also, once (a separate assertion in any one parameter, or unparametrized at the end):** the
-  outsider's `GET /api/game/games` does not include `game_id`. Listing filters games rather than
-  returning 403.
+- **Listing check, in the `get-game` case only:** after the 403 on the single game, the outsider's
+  `GET /api/game/games` → 200 and does not include `game_id`. Listing filters games rather than
+  returning 403, so this is the listing-level counterpart of the single-game denial. No other
+  case repeats it.
 
 #### Test 7 — `test_multi_course_host_cannot_cross_courses(base_url, admin_token, make_host)`
 
@@ -443,7 +477,9 @@ Setup:
 1. Before: `sessions_before = GET /api/game/my-sessions` (host token) — must be `[]`, since this
    is a fresh user. `rooms_before = GET /api/health` → `activeRooms`.
 2. `POST /api/game/rooms` with `{"course_id": course_a, "game_id": game_b}` → **409**. Body
-   `error == "CONFLICT"`; `message` mentions the game/course mismatch.
+   `error == "CONFLICT"`; `message` mentions the game/course mismatch. **Before** asserting the
+   status, if the response is 201 (the unguarded backend), record its `session_id` so the test's
+   `finally` deletes it. Without this, the red run in "Commits" would leave a LOBBY room behind.
 3. **MySQL, no side effect:** `GET /api/game/my-sessions` is still `[]`. Every session records
    `host_user_id`, so a leaked `game_sessions` row would appear here.
 4. **Redis, no side effect:** `GET /api/health` → `activeRooms == rooms_before`. `activeRooms`
@@ -456,7 +492,8 @@ detect a room, so Part 1's checks are not trivially true.
 6. `GET /api/game/my-sessions` now has exactly one entry, with that `session_id` and
    `status == "LOBBY"`. `activeRooms == rooms_before + 1`.
 7. `GET /api/game/rooms/{room_code}` → `course_id == course_a`.
-8. In a `finally`, `DELETE /api/game/sessions/{session_id}` (host token; the host owns it) → 204.
+8. In a `finally`, `DELETE /api/game/sessions/{session_id}` (host token; the host owns it) → 204,
+   for this session and any session recorded in step 2.
    Then `activeRooms == rooms_before` again, which also shows that the cleanup path really clears
    Redis.
 
@@ -469,8 +506,9 @@ detect a room, so Part 1's checks are not trivially true.
 11. A's roster, listed by the admin, still shows the original `full_name`.
 
 **Caveat on the Redis check:** `activeRooms` is global. The before/after equality is sound because
-the integration suite runs serially. In theory a room left over from an earlier run could expire
-(90-min TTL) between the two reads. That is unlikely, and it is accepted rather than coupling the
+the integration suite runs serially. In theory a room left over from an earlier run, or from an
+earlier `game_setup`-based test in this run (see "Known open risks"), could expire (90-min TTL)
+between the two reads. That is unlikely, and it is accepted rather than coupling the
 tests to `docker exec redis-cli`.
 
 ### Cleanup strategy (summary)
@@ -517,6 +555,15 @@ plain HTTP. Expect a few seconds on top of the baseline. No `--fast`-dependent t
 - **The `completed_session` fixture is a single point of failure.** If its game fails, tests 1–2
   error together. This is accepted to keep it to one game; mitigated by per-step setup messages.
 - **The global `activeRooms` probe** — see the caveat in test 7.
+- **The existing suite leaves COMPLETED rooms in Redis (pre-existing, not fixed in T5).**
+  `conftest.py::game_setup` tears down by deleting the game only, and `test_game_flow.py` never
+  deletes its sessions. Game deletion removes the sessions from MySQL but not their
+  `room:{code}` / `session:{id}:*` Redis keys. Each full run therefore leaves one COMPLETED
+  `room:{code}` key per game-flow test (90-min TTL), and `session:{id}:*` keys with no TTL. These
+  don't count toward `MAX_ROOMS`, which counts only LOBBY/IN_PROGRESS, but they do raise
+  `/api/health` `activeRooms`. This is why the leak check (Verification step 5) covers only the new
+  file. Follow-up: make both game-delete routes clear their sessions' Redis state, or have
+  `game_setup` delete its sessions first.
 - **Duplicate `make_host`** (conftest and Leo's module) until Leo deletes his copy.
 - **Leftover courses and roster rows** accumulate across runs. Harmless, but visible in the admin
   UI of a dev stack.
@@ -525,21 +572,60 @@ plain HTTP. Expect a few seconds on top of the baseline. No `--fast`-dependent t
 
 1. **Baseline, before any change:**
    `pytest tests/integration` → **78 passed, 2 skipped**.
-2. **Red:** with the conftest additions and the new test file in place but **before** the guard,
+2. **Commit 1 green:** with the conftest additions and tests 1–6, before the guard,
+   `pytest tests/integration/test_host_capabilities.py` → **19 passed** (test 1: 1, test 2: 8,
+   test 3: 1, test 4: 2, test 5: 1, test 6: 6).
+3. **Red, then green** (see "Commits"): with test 7 added and no guard,
    `pytest tests/integration/test_host_capabilities.py::test_multi_course_host_cannot_cross_courses`
-   **fails** at step 2 (gets 201, expects 409). Record this in the commit message.
-3. **Green:** after the guard (the backend runs with `--reload`; otherwise
-   `docker compose restart backend`), the whole file passes.
-4. **Full suite:** `pytest tests/integration` → **78 + N passed, 2 skipped**, where N is the
-   number of new test cases including parametrizations. **No existing test changed**: check with
-   `git diff main -- tests/integration/test_image_questions.py tests/integration/test_game_flow.py
-   tests/integration/scenarios tests/integration/engine`, which must be empty.
-5. **Leak check:** run the full integration suite twice back to back. The second run must pass
-   too (no `MAX_ROOMS` 409s), and `GET /api/health` `activeRooms` after the second run is not
-   higher than after the first.
-6. `pytest tests/unit` still passes. `ruff check backend/` and `ruff format --check backend/` are
+   **fails** at Part 1 step 2 (gets 201, expects 409). Quote that failure in commit 2's message.
+   Then add the guard (the backend runs with `--reload`; otherwise
+   `docker compose restart backend`), and the whole file → **20 passed**.
+4. **No existing code or test changed:**
+   - `git diff main -- tests/integration/test_image_questions.py tests/integration/test_game_flow.py
+     tests/integration/scenarios tests/integration/engine tests/unit` must be empty.
+   - `git diff main --numstat -- tests/integration/conftest.py` must show **0 deleted lines**.
+     Reading `git diff main -- tests/integration/conftest.py` must show only `create_course`,
+     `create_host_user` and `make_host` (plus any import line they need). No existing function,
+     fixture, docstring or import changes, so `game_setup`, `create_room`,
+     `create_guest_tokens`, `admin_token` and the stack handling behave as before.
+   - The only change under `backend/` is the guard in `game_service.create_room`
+     (`git diff main --stat -- backend/app` lists `services/game_service.py` plus the four
+     `CLAUDE.md` files).
+5. **Leak check, scoped to the new file:**
+   - Read `GET /api/health` `activeRooms` → `r0`.
+   - Run `pytest tests/integration/test_host_capabilities.py` → 20 passed; read `activeRooms` → `r1`.
+   - Run it again right away → 20 passed; read `activeRooms` → `r2`.
+   - Require `r1 <= r0` and `r2 <= r1`. The new tests delete every session they create, so they
+     add no room keys. `<=` rather than `==` allows for older leftover rooms expiring during the
+     run. Run nothing else against the stack in between.
+   - The full suite is **not** held to this, because it leaves COMPLETED rooms behind from
+     before T5 (see "Known open risks").
+6. **Full suite, for regressions:** after the leak check, run `pytest tests/integration` once →
+   **98 passed, 2 skipped** (the 78 baseline + 20 new). Its `activeRooms` growth comes from the
+   existing game-flow tests and is expected.
+7. `pytest tests/unit` still passes. `ruff check backend/` and `ruff format --check backend/` are
    clean (CI's `python-lint` job). Ruff on `tests/` is not in CI, but run `ruff check tests/` and
    keep it clean.
-7. Context docs updated: `backend/app/services/CLAUDE.md` (`create_room`: the mismatch → 409, its
-   place in the order of checks) and `backend/app/routers/CLAUDE.md` (`POST /rooms`: may 409 on a
-   course/game mismatch).
+8. Context docs updated, all in commit 2:
+   - `backend/app/services/CLAUDE.md` — `create_room`: the mismatch → 409, and its place in the
+     order of checks (after both access checks, before the room limit and any Redis or MySQL
+     write);
+   - `backend/app/routers/CLAUDE.md` — `POST /rooms`: may 409 on a course/game mismatch;
+   - `backend/app/common/CLAUDE.md` — `ConflictError`'s list of uses gains "a game that does not
+     belong to the requested course";
+   - `backend/app/schemas/CLAUDE.md` — "Room creation": after the two access checks,
+     `create_room` also rejects a game from a different course (409); the schema itself does not
+     check this.
+
+## Goldfish revisions (2026-10-05)
+
+| Finding | Change |
+|---|---|
+| A — full-suite leak check fails on existing COMPLETED-room leftovers | Leak check (Verification 5) now runs only the new file twice, requiring `activeRooms` not to rise. The full suite runs once afterwards, for regressions only. The existing leak is a known risk with a follow-up; game deletion and `test_game_flow.py` are unchanged (Alternatives). |
+| B — commit plan contradicted red/green | Two green commits, with a local, uncommitted red run between them ("Commits"). Test 7 cleans up a session the unguarded backend creates. |
+| C — context docs missing | `common/CLAUDE.md` and `schemas/CLAUDE.md` added to the update list and Verification 8. |
+| D — "after all denials" | Host re-download before and after the 403, in the `same-course-cohost` cases only. |
+| E — listing check placement | Fixed to the `get-game` case. |
+| F — CSV `Player` column | Stated to be the guest's `display_name`. |
+| G — conftest unchecked | Verification 4: 0 deleted lines and additions-only review of `conftest.py`. |
+| H — readable ids | Explicit ids for tests 2, 4 and 6; expected counts now 19 → 20 new, 98 total. |
