@@ -108,7 +108,9 @@ It is a sanity filter and nothing more. IDs are autoincrement and start at 1, so
 never match a row; without the validator a USER would get a 403 from the course-access check and an
 ADMIN a 404. It does not check that the game or course exist or that the caller may use them: that
 happens later in `game_service.create_room` (`assert_host_can_use_course`, then
-`assert_host_can_use_game`).
+`assert_host_can_use_game`). After those two access checks, `create_room` also rejects a game that
+belongs to a different course than `course_id` (409 `CONFLICT`); the schema itself does not check
+this.
 
 Field validator vs model validator: `positive` looks at one field in isolation, so a request with
 both IDs invalid gets two errors (one per field). `QuestionCreate.validate_structure` is a model

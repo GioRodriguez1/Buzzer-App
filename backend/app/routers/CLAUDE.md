@@ -36,8 +36,9 @@ gameplay (answers, host controls, scoring events) is not here — it is `websock
     `(entry_id, course_id)` together, so an entry from a different course 404s rather than being
     patched through the wrong course's URL.
   - `POST /rooms` — creates a room from `{game_id, course_id}` via `game_service.create_room`: checks
-    the caller may host that course and use that game, enforces `MAX_ROOMS`, then creates the MySQL
-    session (LOBBY) and the Redis room. Returns `room_code` and `session_id`.
+    the caller may host that course and use that game (403 otherwise), returns 409 if the game does
+    not belong to that course, enforces `MAX_ROOMS`, then creates the MySQL session (LOBBY) and the
+    Redis room. Returns `room_code` and `session_id`.
   - `GET /rooms/{code}/ping` — public, no auth. Looks the code up in Redis and returns `{"status"}` if
     the room is joinable: 404 if unknown or expired, 409 if it has already ended.
   - `GET /rooms/{code}` — session metadata for reconnecting (any signed-in user, guests included):

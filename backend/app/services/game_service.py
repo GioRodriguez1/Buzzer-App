@@ -514,6 +514,13 @@ async def create_room(
     await assert_host_can_use_course(db, host, course_id)
     await assert_host_can_use_game(db, host, game_id)
 
+    # The game must belong to the requested course. Runs after both access checks
+    # (a caller without access gets 403, not a 409 that reveals the game's course)
+    # and before the room limit and any Redis/MySQL write.
+    game = await db.get(Game, game_id)
+    if game.course_id != course_id:
+        raise ConflictError(f"Game {game_id} does not belong to course {course_id}")
+
     # Enforce global room limit — count only LOBBY/IN_PROGRESS rooms.
     # COMPLETED/ABANDONED rooms may linger in Redis briefly for reconnection
     # but do not consume a concurrent-room slot.

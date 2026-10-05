@@ -771,3 +771,167 @@ def test_outsider_denied_course_management(base_url, admin_token, make_host, act
             except Exception as exc:  # noqa: BLE001 — cleanup must never raise
                 logger.warning("Cleanup: deleting session %s failed: %s", sid, exc)
         _admin_delete_games(base_url, admin_token, cleanup_game_ids)
+
+
+# ---------------------------------------------------------------------------
+# Test 7 — a multi-course host cannot cross courses (mismatch regression)
+# ---------------------------------------------------------------------------
+
+
+def _active_rooms(base_url: str) -> int:
+    r = httpx.get(f"{base_url}/api/health", timeout=10.0)
+    assert r.status_code == 200, f"Health failed ({r.status_code}): {r.text}"
+    return r.json()["activeRooms"]
+
+
+def _my_sessions(base_url: str, token: str) -> list[dict]:
+    r = httpx.get(
+        f"{base_url}/api/game/my-sessions", headers=_admin_headers(token), timeout=10.0
+    )
+    assert r.status_code == 200, f"my-sessions failed ({r.status_code}): {r.text}"
+    return r.json()
+
+
+def test_multi_course_host_cannot_cross_courses(base_url, admin_token, make_host):
+    course_a = create_course(base_url, admin_token, "T5 Cross A")
+    course_b = create_course(base_url, admin_token, "T5 Cross B")
+    created_session_ids: list[str] = []
+    created_game_ids: list[int] = []
+
+    def create_room_as(token: str, course_id: int, game_id: int) -> httpx.Response:
+        """POST /rooms, recording any created session before the caller asserts."""
+        r = httpx.post(
+            f"{base_url}/api/game/rooms",
+            json={"course_id": course_id, "game_id": game_id},
+            headers=_admin_headers(token),
+            timeout=10.0,
+        )
+        if r.status_code == 201:
+            created_session_ids.append(r.json()["session_id"])
+        return r
+
+    try:
+        game_a = _admin_create_game(base_url, admin_token, course_a, "T5 Cross A")
+        created_game_ids.append(game_a)
+        game_b = _admin_create_game(base_url, admin_token, course_b, "T5 Cross B")
+        created_game_ids.append(game_b)
+
+        # HOST of both courses: both access checks pass, only the course binding
+        # stands between this host and a cross-course room.
+        host_multi = make_host(course_a, course_b)
+        # HOST of course A only: pins the guard after assert_host_can_use_game.
+        host_a_only = make_host(course_a)
+
+        # --- Part 1: rejected cross-course rooms, with no side effects ---
+        # 1. Baseline
+        assert _my_sessions(base_url, host_multi) == []
+        assert _my_sessions(base_url, host_a_only) == []
+        rooms_before = _active_rooms(base_url)
+
+        # 2. Ordering check: authorized for course A, not for game_b's course.
+        #    Must be 403 from assert_host_can_use_game, never the mismatch 409.
+        r = create_room_as(host_a_only, course_a, game_b)
+        assert r.status_code == 403, (
+            f"host_a_only (course_a, game_b): expected 403, got {r.status_code}: {r.text}"
+        )
+        assert r.json()["error"] == "FORBIDDEN", r.text
+
+        # 3. The mismatch regression
+        r = create_room_as(host_multi, course_a, game_b)
+        assert r.status_code == 409, (
+            f"host_multi (course_a, game_b): expected 409, got {r.status_code}: {r.text}"
+        )
+        body = r.json()
+        assert body["error"] == "CONFLICT", r.text
+        assert "does not belong to course" in body["message"], r.text
+
+        # 4. MySQL: no game_sessions row leaked
+        assert _my_sessions(base_url, host_multi) == []
+        assert _my_sessions(base_url, host_a_only) == []
+
+        # 5. Redis: no room:* key leaked
+        assert _active_rooms(base_url) == rooms_before
+
+        # --- Part 2: positive control (matching pair) ---
+        # 6.
+        r = create_room_as(host_multi, course_a, game_a)
+        assert r.status_code == 201, (
+            f"host_multi (course_a, game_a): expected 201, got {r.status_code}: {r.text}"
+        )
+        session_id = r.json()["session_id"]
+        room_code = r.json()["room_code"]
+
+        # 7. Both probes detect the room
+        sessions = _my_sessions(base_url, host_multi)
+        assert len(sessions) == 1, sessions
+        assert sessions[0]["session_id"] == session_id, sessions
+        assert sessions[0]["status"] == "LOBBY", sessions
+        assert _active_rooms(base_url) == rooms_before + 1
+
+        # 8.
+        r = httpx.get(
+            f"{base_url}/api/game/rooms/{room_code}",
+            headers=_admin_headers(host_multi),
+            timeout=10.0,
+        )
+        assert r.status_code == 200, f"Room info failed ({r.status_code}): {r.text}"
+        assert r.json()["course_id"] == course_a, r.text
+
+        # 9. Explicit delete on the success path proves cleanup clears Redis
+        #    (the finally retries it and ignores the 404).
+        r = httpx.delete(
+            f"{base_url}/api/game/sessions/{session_id}",
+            headers=_admin_headers(host_multi),
+            timeout=10.0,
+        )
+        assert r.status_code == 204, (
+            f"Delete session failed ({r.status_code}): {r.text}"
+        )
+        assert _active_rooms(base_url) == rooms_before
+
+        # --- Part 3: roster entry isolation, same two-course host ---
+        # 10.
+        tag = _tag()
+        netid = f"t5c{tag}"
+        original_name = f"T5 Cross Student {tag}"
+        r = httpx.post(
+            f"{base_url}/api/game/courses/{course_a}/roster/import",
+            json={"rows": [_roster_row(netid, original_name)]},
+            headers=_admin_headers(admin_token),
+            timeout=10.0,
+        )
+        assert r.status_code == 200, (
+            f"Admin roster import failed ({r.status_code}): {r.text}"
+        )
+        entry = next(
+            e for e in _roster(base_url, admin_token, course_a) if e["netid"] == netid
+        )
+        a_entry_id = entry["id"]
+        assert entry["full_name"] == original_name
+
+        # 11. A's entry under B's URL -> 404 (looked up by (roster_id, course_id))
+        r = httpx.patch(
+            f"{base_url}/api/game/courses/{course_b}/roster/{a_entry_id}",
+            json={"full_name": "Wrong Course"},
+            headers=_admin_headers(host_multi),
+            timeout=10.0,
+        )
+        assert r.status_code == 404, f"Expected 404, got {r.status_code}: {r.text}"
+
+        # 12. Unchanged
+        entry = next(
+            e for e in _roster(base_url, admin_token, course_a) if e["netid"] == netid
+        )
+        assert entry["full_name"] == original_name, entry
+    finally:
+        # Cleanup only — no assertions, nothing that can raise.
+        for sid in created_session_ids:
+            try:
+                httpx.delete(
+                    f"{base_url}/api/game/sessions/{sid}",
+                    headers=_admin_headers(admin_token),
+                    timeout=10.0,
+                )
+            except Exception as exc:  # noqa: BLE001 — cleanup must never raise
+                logger.warning("Cleanup: deleting session %s failed: %s", sid, exc)
+        _admin_delete_games(base_url, admin_token, created_game_ids)

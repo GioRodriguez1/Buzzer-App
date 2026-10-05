@@ -87,7 +87,8 @@ handlers turn them into JSON. The message reaches the client as-is, so write it 
 - `ConflictError` (409, `CONFLICT`) — the request is well-formed but clashes with current state: game
   already ended, cannot start from the current status, no questions to start, room limit reached,
   username taken, cannot delete an admin, a reorder list that does not match the game's questions, a
-  guest email that belongs to a real account. It is also used loosely for missing body fields in the
+  guest email that belongs to a real account, a game that does not belong to the requested course
+  (`create_room`). It is also used loosely for missing body fields in the
   two `merge-guest` routes, which therefore return 409 rather than 400 or 422.
 
 The handlers: `BuzzerError` logs `app_error` (warning) and returns `{"error": code, "message": ...}`
