@@ -3,9 +3,9 @@ Integration tests for T8 image support — admin CRUD, validation, and the
 export/import round-trip — run against the live Docker stack (MySQL + Redis).
 
 These are deliberately separate from test_game_flow.py: that file drives full
-socket.io gameplay for scoring correctness; this file is about the admin-side
-question API itself (create/update/export/import), which never needs a live
-game session.
+socket.io gameplay for scoring correctness; this file is about the question
+API itself (list/create/update/delete/export/import), which never needs to
+play a game. (The one room it opens exists only to mint a GUEST token.)
 
 Covers the T8 spec's Verification checklist items that unit tests can't reach
 on their own — a real HTTP round-trip through a real server and a real MySQL
@@ -21,12 +21,26 @@ row, not just Pydantic validation in isolation:
     failed — see docs/plans/t8-image-support.md)
   - a v1 sample_games.json-style file (legacy imageUrl, no image) still
     imports successfully
+
+Plus the access-control cases T5 asks for, on both the admin API and the
+host-scoped mirror under /api/game (T8 requires images to be manageable from
+the host interface too):
+  - no token / a garbage token is rejected (401) before the image payload is
+    even validated — with a control proving that payload really is a 422
+    when the caller is authorized, so the 401 isn't vacuous
+  - a GUEST, or a USER calling the admin API, is rejected (403)
+  - a USER who HOSTs a *different* course is rejected (403) on this course's
+    game — viewing images included — and nothing about the game changes
+  - a USER who HOSTs *this* course can view, create, replace, delete, export
+    and import image questions — the positive control that proves the 403s
+    above are about course access, not "USERs can never do this"
 """
 
 from __future__ import annotations
 
 import base64
 import json
+import uuid
 
 import httpx
 import pytest
@@ -519,3 +533,434 @@ def test_legacy_sample_game_import_still_works(base_url, admin_token):
         httpx.delete(
             f"{base_url}/api/admin/games/{game_id}", headers=headers, timeout=10.0
         )
+
+
+# ---------------------------------------------------------------------------
+# Access control (T5) — who may create, replace, export and import image
+# questions, through both the admin API and the host-scoped /api/game mirror
+# ---------------------------------------------------------------------------
+
+_OTHER_IMAGE = _make_image(payload=b"a-different-image", content_type="image/jpeg")
+_INVALID_IMAGE = {"data": "not-valid-base64!!!", "contentType": "image/png"}
+
+# Every route that reads or writes question images: T8's "viewed, replaced, and
+# deleted" plus create and the export/import bundle path.
+_ACTIONS = ["list", "create", "update", "delete", "export", "import"]
+# The subset whose payload carries an image, i.e. can be validated at all.
+_PAYLOAD_ACTIONS = ["create", "update", "import"]
+
+
+def _image_question_body(image: dict) -> dict:
+    return {
+        "type": "true_false",
+        "grading_type": "COMPLETENESS",
+        "prompt": "Access-control test question.",
+        "prompt_image": image,
+        "config": {},
+        "answer_data": {},
+    }
+
+
+def _send(
+    base_url: str,
+    api: str,
+    action: str,
+    *,
+    game_id: int,
+    course_id: int,
+    headers: dict,
+    question_id: int | None = None,
+    image: dict = _OTHER_IMAGE,
+) -> httpx.Response:
+    """One image-touching request. `api` is "admin" or "game" (the host mirror)."""
+    root = f"{base_url}/api/{api}/games"
+    if action == "list":
+        return httpx.get(f"{root}/{game_id}/questions", headers=headers, timeout=10.0)
+    if action == "delete":
+        return httpx.delete(
+            f"{root}/{game_id}/questions/{question_id}", headers=headers, timeout=10.0
+        )
+    if action == "create":
+        return httpx.post(
+            f"{root}/{game_id}/questions",
+            json=_image_question_body(image),
+            headers=headers,
+            timeout=10.0,
+        )
+    if action == "update":
+        return httpx.put(
+            f"{root}/{game_id}/questions/{question_id}",
+            json={"prompt_image": image},
+            headers=headers,
+            timeout=10.0,
+        )
+    if action == "export":
+        return httpx.get(f"{root}/{game_id}/export", headers=headers, timeout=10.0)
+    if action == "import":
+        bundle = {
+            "format": "buzzer/game",
+            "version": 1,
+            "game": {
+                "title": "Access Control Import",
+                "description": "",
+                "max_players": 50,
+            },
+            "questions": [
+                {
+                    **_image_question_body(image),
+                    "time_limit_seconds": 30,
+                    "points_value": 1000,
+                }
+            ],
+        }
+        return httpx.post(
+            f"{root}/import",
+            files={"file": ("bundle.json", json.dumps(bundle), "application/json")},
+            data={"course_id": course_id},
+            headers=headers,
+            timeout=10.0,
+        )
+    raise ValueError(f"unknown action {action!r}")
+
+
+def _snapshot(base_url: str, admin_token: str, game_id: int, course_id: int) -> dict:
+    """Everything a rejected request must leave untouched: this game's questions and
+    their images, and the set of games in the course (a rejected import adds none)."""
+    headers = _admin_headers(admin_token)
+    r = httpx.get(
+        f"{base_url}/api/admin/games/{game_id}/questions", headers=headers, timeout=10.0
+    )
+    assert r.status_code == 200
+    questions = sorted((q["id"], q["prompt_image"]) for q in r.json())
+    r = httpx.get(f"{base_url}/api/admin/games", headers=headers, timeout=10.0)
+    assert r.status_code == 200
+    games = sorted(g["id"] for g in r.json() if g["course_id"] == course_id)
+    return {"questions": questions, "games_in_course": games}
+
+
+def _create_course(base_url: str, admin_token: str, name: str) -> int:
+    r = httpx.post(
+        f"{base_url}/api/admin/courses",
+        json={"name": f"{name} {uuid.uuid4().hex[:8]}", "semester": "Test"},
+        headers=_admin_headers(admin_token),
+        timeout=10.0,
+    )
+    assert r.status_code == 201, f"Create course failed: {r.text}"
+    return r.json()["id"]
+
+
+@pytest.fixture()
+def image_question(game_setup, base_url, admin_token) -> int:
+    """An existing image question in game_setup's game, for the update cases."""
+    r = httpx.post(
+        f"{base_url}/api/admin/games/{game_setup['game_id']}/questions",
+        json=_image_question_body(_TEST_IMAGE),
+        headers=_admin_headers(admin_token),
+        timeout=10.0,
+    )
+    assert r.status_code == 201, f"Create failed: {r.text}"
+    return r.json()["id"]
+
+
+@pytest.fixture()
+def make_host(docker_stack, base_url, admin_token):
+    """Factory: make_host(course_id) creates a local USER with HOST access on that one
+    course, logs them in, and returns their access token. Users are deleted on
+    teardown (user_course_access rows go with them via ON DELETE CASCADE)."""
+    headers = _admin_headers(admin_token)
+    user_ids: list[str] = []
+
+    def _make(course_id: int) -> str:
+        username = f"t5host_{uuid.uuid4().hex[:8]}"
+        password = "test-password-123"
+        r = httpx.post(
+            f"{base_url}/api/admin/users",
+            json={"username": username, "display_name": username, "password": password},
+            headers=headers,
+            timeout=10.0,
+        )
+        assert r.status_code == 201, f"Create user failed: {r.text}"
+        user_ids.append(r.json()["id"])
+        r = httpx.post(
+            f"{base_url}/api/admin/users/{user_ids[-1]}/course-access",
+            json={"course_id": course_id, "role": "HOST"},
+            headers=headers,
+            timeout=10.0,
+        )
+        assert r.status_code == 204, f"Grant HOST failed: {r.text}"
+        r = httpx.post(
+            f"{base_url}/api/auth/login",
+            json={"username": username, "password": password},
+            timeout=10.0,
+        )
+        assert r.status_code == 200, f"Host login failed: {r.text}"
+        return r.json()["access_token"]
+
+    yield _make
+
+    for user_id in user_ids:
+        httpx.delete(
+            f"{base_url}/api/admin/users/{user_id}", headers=headers, timeout=10.0
+        )
+
+
+@pytest.fixture(scope="module")
+def guest_token(docker_stack, base_url, admin_token) -> str:
+    """A GUEST access token. Guests only exist inside a room, so this sets up a
+    throwaway course/game/room; teardown deletes the session (which clears the
+    room's Redis state — deleting the game alone would not) and then the game."""
+    headers = _admin_headers(admin_token)
+    tag = uuid.uuid4().hex[:8]
+    course_id = _create_course(base_url, admin_token, "Guest Fixture Course")
+    r = httpx.post(
+        f"{base_url}/api/admin/games",
+        json={
+            "title": f"Guest Fixture Game {tag}",
+            "description": "",
+            "course_id": course_id,
+        },
+        headers=headers,
+        timeout=10.0,
+    )
+    assert r.status_code == 201, f"Create game failed: {r.text}"
+    game_id = r.json()["id"]
+    r = httpx.post(
+        f"{base_url}/api/game/rooms",
+        json={"course_id": course_id, "game_id": game_id},
+        headers=headers,
+        timeout=10.0,
+    )
+    assert r.status_code == 201, f"Create room failed: {r.text}"
+    room = r.json()
+    r = httpx.post(
+        f"{base_url}/api/auth/guest",
+        json={
+            "display_name": f"Guest_{tag}",
+            "email": f"guest.{tag}@example.com",
+            "room_code": room["room_code"],
+        },
+        timeout=10.0,
+    )
+    assert r.status_code == 200, f"Guest token failed: {r.text}"
+
+    yield r.json()["access_token"]
+
+    httpx.delete(
+        f"{base_url}/api/game/sessions/{room['session_id']}",
+        headers=headers,
+        timeout=10.0,
+    )
+    httpx.delete(f"{base_url}/api/admin/games/{game_id}", headers=headers, timeout=10.0)
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+@pytest.mark.parametrize("api", ["admin", "game"])
+@pytest.mark.parametrize(
+    "auth_headers",
+    [{}, {"Authorization": "Bearer not-a-real-token"}],
+    ids=["no-token", "garbage-token"],
+)
+def test_unauthenticated_rejected_before_image_validation(
+    game_setup, image_question, base_url, admin_token, api, action, auth_headers
+):
+    """Where there is a payload, it carries an invalid image on purpose: the answer
+    must be 401, not 422 — otherwise an anonymous caller could probe the image
+    validation rules. test_invalid_image_payload_is_422_when_authorized is the
+    control proving that same payload really would 422."""
+    before = _snapshot(
+        base_url, admin_token, game_setup["game_id"], game_setup["course_id"]
+    )
+    r = _send(
+        base_url,
+        api,
+        action,
+        game_id=game_setup["game_id"],
+        question_id=image_question,
+        course_id=game_setup["course_id"],
+        headers=auth_headers,
+        image=_INVALID_IMAGE,
+    )
+    assert r.status_code == 401, f"Expected 401, got {r.status_code}: {r.text}"
+    assert (
+        _snapshot(base_url, admin_token, game_setup["game_id"], game_setup["course_id"])
+        == before
+    )
+
+
+@pytest.mark.parametrize("action", _PAYLOAD_ACTIONS)
+@pytest.mark.parametrize("api", ["admin", "game"])
+def test_invalid_image_payload_is_422_when_authorized(
+    game_setup, image_question, base_url, admin_token, api, action
+):
+    """Control for the 401 test above: without it, that test would still pass if
+    _INVALID_IMAGE were somehow accepted, and "rejected before validation" would be
+    an untested claim. ADMIN passes the host mirror's course check unconditionally."""
+    before = _snapshot(
+        base_url, admin_token, game_setup["game_id"], game_setup["course_id"]
+    )
+    r = _send(
+        base_url,
+        api,
+        action,
+        game_id=game_setup["game_id"],
+        question_id=image_question,
+        course_id=game_setup["course_id"],
+        headers=_admin_headers(admin_token),
+        image=_INVALID_IMAGE,
+    )
+    assert r.status_code == 422, f"Expected 422, got {r.status_code}: {r.text}"
+    assert (
+        _snapshot(base_url, admin_token, game_setup["game_id"], game_setup["course_id"])
+        == before
+    )
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+@pytest.mark.parametrize("caller", ["guest", "host-of-this-course"])
+def test_non_admin_rejected_from_admin_image_endpoints(
+    game_setup,
+    image_question,
+    base_url,
+    admin_token,
+    guest_token,
+    make_host,
+    caller,
+    action,
+):
+    """The admin API is ADMIN-only — even a USER who legitimately HOSTs this course
+    must go through /api/game, not /api/admin."""
+    token = guest_token if caller == "guest" else make_host(game_setup["course_id"])
+    before = _snapshot(
+        base_url, admin_token, game_setup["game_id"], game_setup["course_id"]
+    )
+    r = _send(
+        base_url,
+        "admin",
+        action,
+        game_id=game_setup["game_id"],
+        question_id=image_question,
+        course_id=game_setup["course_id"],
+        headers=_admin_headers(token),
+    )
+    assert r.status_code == 403, f"Expected 403, got {r.status_code}: {r.text}"
+    assert (
+        _snapshot(base_url, admin_token, game_setup["game_id"], game_setup["course_id"])
+        == before
+    )
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+@pytest.mark.parametrize("caller", ["guest", "host-of-other-course"])
+def test_outsider_rejected_from_host_image_endpoints(
+    game_setup,
+    image_question,
+    base_url,
+    admin_token,
+    guest_token,
+    make_host,
+    caller,
+    action,
+):
+    """The host mirror is course-scoped: hosting *some* course is not enough to read or
+    change another course's image questions, or to import a game into it."""
+    if caller == "guest":
+        token = guest_token
+    else:
+        token = make_host(_create_course(base_url, admin_token, "Other Course"))
+    before = _snapshot(
+        base_url, admin_token, game_setup["game_id"], game_setup["course_id"]
+    )
+    r = _send(
+        base_url,
+        "game",
+        action,
+        game_id=game_setup["game_id"],
+        question_id=image_question,
+        course_id=game_setup["course_id"],
+        headers=_admin_headers(token),
+    )
+    assert r.status_code == 403, f"Expected 403, got {r.status_code}: {r.text}"
+    assert (
+        _snapshot(base_url, admin_token, game_setup["game_id"], game_setup["course_id"])
+        == before
+    )
+
+
+@pytest.mark.parametrize("action", _PAYLOAD_ACTIONS)
+def test_outsider_rejected_before_image_validation(
+    game_setup, image_question, base_url, admin_token, make_host, action
+):
+    """The signed-in counterpart of the 401 test: a HOST of another course sending an
+    invalid image must get 403, not 422. Mean-review finding — the course check used to
+    run inside the handler, after FastAPI had already validated the body, so any USER
+    could probe the image rules on any game (or on a game id that doesn't exist)."""
+    token = make_host(_create_course(base_url, admin_token, "Other Course"))
+    r = _send(
+        base_url,
+        "game",
+        action,
+        game_id=game_setup["game_id"],
+        question_id=image_question,
+        course_id=game_setup["course_id"],
+        headers=_admin_headers(token),
+        image=_INVALID_IMAGE,
+    )
+    assert r.status_code == 403, f"Expected 403, got {r.status_code}: {r.text}"
+
+
+def test_course_host_can_manage_image_questions(
+    game_setup, base_url, admin_token, make_host
+):
+    """Positive control for the 403s above: a HOST of this course can do everything
+    an outsider was refused, with the images actually persisted."""
+    game_id, course_id = game_setup["game_id"], game_setup["course_id"]
+    headers = _admin_headers(make_host(course_id))
+    send = dict(game_id=game_id, course_id=course_id, headers=headers)
+
+    r = _send(base_url, "game", "create", image=_TEST_IMAGE, **send)
+    assert r.status_code == 201, f"Host create failed: {r.status_code}: {r.text}"
+    question_id = r.json()["id"]
+    assert r.json()["prompt_image"] == _TEST_IMAGE
+
+    r = _send(base_url, "game", "list", **send)
+    assert r.status_code == 200, f"Host list failed: {r.status_code}: {r.text}"
+    assert [(q["id"], q["prompt_image"]) for q in r.json()] == [
+        (question_id, _TEST_IMAGE)
+    ]
+
+    r = _send(
+        base_url, "game", "update", question_id=question_id, image=_OTHER_IMAGE, **send
+    )
+    assert r.status_code == 200, f"Host replace failed: {r.status_code}: {r.text}"
+    # Confirm the replacement through the admin view, not just the host's own response.
+    assert _snapshot(base_url, admin_token, game_id, course_id)["questions"] == [
+        (question_id, _OTHER_IMAGE)
+    ]
+
+    r = _send(base_url, "game", "export", question_id=question_id, **send)
+    assert r.status_code == 200, f"Host export failed: {r.status_code}: {r.text}"
+    assert [q["prompt_image"] for q in r.json()["questions"]] == [_OTHER_IMAGE]
+
+    r = _send(
+        base_url, "game", "import", question_id=question_id, image=_TEST_IMAGE, **send
+    )
+    assert r.status_code == 201, f"Host import failed: {r.status_code}: {r.text}"
+    imported_game_id = r.json()["game_id"]
+    try:
+        r = httpx.get(
+            f"{base_url}/api/game/games/{imported_game_id}/questions",
+            headers=headers,
+            timeout=10.0,
+        )
+        assert r.status_code == 200
+        assert [q["prompt_image"] for q in r.json()] == [_TEST_IMAGE]
+    finally:
+        httpx.delete(
+            f"{base_url}/api/admin/games/{imported_game_id}",
+            headers=_admin_headers(admin_token),
+            timeout=10.0,
+        )
+
+    r = _send(base_url, "game", "delete", question_id=question_id, **send)
+    assert r.status_code == 204, f"Host delete failed: {r.status_code}: {r.text}"
+    assert _snapshot(base_url, admin_token, game_id, course_id)["questions"] == []
