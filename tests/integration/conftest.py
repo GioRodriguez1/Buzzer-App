@@ -296,3 +296,97 @@ def create_guest_tokens(
         assert r.status_code == 200, f"Guest token {i} failed: {r.text}"
         tokens.append(r.json()["access_token"])
     return tokens
+
+
+# ---------------------------------------------------------------------------
+# Course / host-user helpers (T5 — see docs/plans/t5-integration-testing.md)
+# ---------------------------------------------------------------------------
+
+def create_course(base_url: str, admin_token: str, name: str) -> int:
+    """Create a course (name gets a uuid tag) and return its id.
+    Courses have no DELETE endpoint; callers leave them as inert records."""
+    import uuid as _uuid
+    r = httpx.post(
+        f"{base_url}/api/admin/courses",
+        json={"name": f"{name} {_uuid.uuid4().hex[:8]}", "semester": "Test"},
+        headers=_admin_headers(admin_token),
+        timeout=10.0,
+    )
+    assert r.status_code == 201, f"Create course failed ({r.status_code}): {r.text}"
+    return r.json()["id"]
+
+
+def create_host_user(
+    base_url: str, admin_token: str, course_ids: list[int]
+) -> tuple[str, str]:
+    """
+    Create a local USER with HOST access on each of `course_ids`, log them in,
+    and return (user_id, access_token). Does NOT delete the user — callers own
+    cleanup (DELETE /api/admin/users/{id}; user_course_access rows cascade).
+
+    Login is rate-limited (5 per 15 min) only outside development; the compose
+    stack hard-codes APP_ENV=development, so repeated logins here are fine.
+    """
+    import uuid as _uuid
+    headers = _admin_headers(admin_token)
+    username = f"t5host_{_uuid.uuid4().hex[:8]}"
+    password = "test-password-123"
+
+    r = httpx.post(
+        f"{base_url}/api/admin/users",
+        json={"username": username, "display_name": username, "password": password},
+        headers=headers,
+        timeout=10.0,
+    )
+    assert r.status_code == 201, f"Create user failed ({r.status_code}): {r.text}"
+    user_id: str = r.json()["id"]
+
+    for cid in course_ids:
+        r = httpx.post(
+            f"{base_url}/api/admin/users/{user_id}/course-access",
+            json={"course_id": cid, "role": "HOST"},
+            headers=headers,
+            timeout=10.0,
+        )
+        assert r.status_code == 204, (
+            f"Grant HOST on course {cid} failed ({r.status_code}): {r.text}"
+        )
+
+    r = httpx.post(
+        f"{base_url}/api/auth/login",
+        json={"username": username, "password": password},
+        timeout=10.0,
+    )
+    assert r.status_code == 200, f"Host login failed ({r.status_code}): {r.text}"
+    return user_id, r.json()["access_token"]
+
+
+@pytest.fixture()
+def make_host(docker_stack, base_url: str, admin_token: str):
+    """
+    Factory: make_host(course_id, *more_course_ids) creates a USER with HOST
+    access on every given course and returns their access token. Users are
+    deleted on teardown (user_course_access rows cascade).
+
+    `test_image_questions.py` defines its own `make_host`, which overrides this
+    one inside that module (pytest fixture override). The duplication is
+    intentional so this change doesn't touch that file. Delete that copy in a
+    follow-up.
+    """
+    user_ids: list[str] = []
+
+    def _make(course_id: int, *more_course_ids: int) -> str:
+        user_id, token = create_host_user(
+            base_url, admin_token, [course_id, *more_course_ids]
+        )
+        user_ids.append(user_id)
+        return token
+
+    yield _make
+
+    for user_id in user_ids:
+        httpx.delete(
+            f"{base_url}/api/admin/users/{user_id}",
+            headers=_admin_headers(admin_token),
+            timeout=10.0,
+        )
